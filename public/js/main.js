@@ -402,7 +402,7 @@ function bindInput() {
     else if (k === '-' || k === '_') zoom(1.25);
     else if (/^[1-9]$/.test(k)) {
       const n = +k - 1;
-      if (G.buildMode) { const b = Object.keys(BUILDABLES)[n]; if (b) { G.buildType = b; UI.renderBuildBar(); G.updateGhostModel(); } }
+      if (G.buildMode) { const b = Object.keys(BUILDABLES)[n]; if (b) UI.pickBuild(b); }
       else { const items = UI.hotbarItems(G.me); if (items[n]) G.select(items[n]); }
     }
     if (k === ' ') e.preventDefault();
@@ -476,6 +476,7 @@ function zoom(f) { G.cam.dist = Math.max(2.5, Math.min(45, G.cam.dist * f)); }
 G.select = (item) => { G.send('select', { item }); if (G.me) { G.me.selected = item; UI.renderHotbar(G.me); } };
 G.toggleBuild = () => {
   G.buildMode = !G.buildMode;
+  G.buildPicking = G.buildMode; // open the menu first, it shrinks once you pick
   UI.renderBuildBar();
   ghost.visible = false;
   if (!isTouch) $('#crosshair').style.display = 'none';
@@ -629,7 +630,7 @@ function setupGhost() {
   };
 }
 function updateGhost() {
-  if (!G.buildMode) { ghost.visible = false; ghostTarget = null; return; }
+  if (!G.buildMode || G.buildPicking) { ghost.visible = false; ghostTarget = null; return; }
   const ndc = isTouch ? new THREE.Vector2(0, 0) : new THREE.Vector2(mouse.x / innerWidth * 2 - 1, -(mouse.y / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const hits = ray.intersectObjects(world.blockMeshList(), false).filter(h => h.distance < 60);
@@ -673,6 +674,7 @@ function updateGhost() {
   ghost.visible = true;
 }
 function placeBuild() {
+  if (G.buildPicking) return;
   const def = BUILDABLES[G.buildType];
   if (!ghost.visible) return;
   if (!ghostOk) {

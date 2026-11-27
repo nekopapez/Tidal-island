@@ -135,11 +135,27 @@ export function renderBuildBar() {
   bar.hidden = !G.buildMode;
   if (!G.buildMode) return;
   const keys = Object.keys(BUILDABLES);
-  bar.innerHTML = keys.map((k, n) => {
+  const cur = BUILDABLES[G.buildType];
+  bar.classList.toggle('mini', !G.buildPicking);
+  if (!G.buildPicking) {
+    // small tag so you can see where you're building
+    const ok = canAfford(cur.cost);
+    bar.innerHTML = `<button class="pill" id="bChange" title="Pick something else">${cur.icon} <b>${cur.name}</b> <small style="${ok ? '' : 'color:#ffa8a8'}">${costShort(cur.cost)}${ok ? '' : ' (need more)'}</small> <span>▲ Change</span></button>
+      <button class="pill done" id="bDone" title="Stop building">✓ Done</button>`;
+    $('#bChange').onclick = (e) => { e.stopPropagation(); G.buildPicking = true; renderBuildBar(); };
+    $('#bDone').onclick = (e) => { e.stopPropagation(); G.toggleBuild(); };
+    return;
+  }
+  bar.innerHTML = `<div class="tip head">Pick what to build 👇</div>` + keys.map((k, n) => {
     const b = BUILDABLES[k]; const ok = canAfford(b.cost);
     return `<button class="slot ${G.buildType === k ? 'on' : ''}" data-b="${k}" style="${ok ? '' : 'opacity:.55'}"><sup>${n + 1}</sup>${b.icon}<small>${b.name}</small><small>${costShort(b.cost)}</small></button>`;
-  }).join('') + `<div class="tip">${G.touch ? 'Aim with the + and tap 👊 to build. Hold 👊 on a wall to remove it.' : 'Click to build · Right-click a wall to remove it · B to exit'}</div>`;
-  bar.querySelectorAll('.slot').forEach(b => b.onclick = (e) => { e.stopPropagation(); G.buildType = b.dataset.b; renderBuildBar(); G.updateGhostModel?.(); });
+  }).join('') + `<div class="tip">${G.touch ? 'Then aim with the + and tap 👊 to build. Hold 👊 on a wall to remove it.' : 'Then click to build · Right-click a wall to remove it · B to exit'}</div>`;
+  bar.querySelectorAll('.slot').forEach(b => b.onclick = (e) => { e.stopPropagation(); pickBuild(b.dataset.b); });
+}
+export function pickBuild(type) {
+  G.buildType = type; G.buildPicking = false;
+  renderBuildBar(); G.updateGhostModel?.();
+  gain([`${BUILDABLES[type].icon} ${G.touch ? 'Aim with the + and tap 👊 to place it' : 'Click where you want to place it'}`]);
 }
 
 // ---------- resources helpers ----------

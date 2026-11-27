@@ -254,3 +254,19 @@ body.touch #log { top: 130px; font-size: 12px; }
   #sideBtns { bottom: 290px !important; }
   #exposed { top: 38% !important; }
 }
+
+/* build menu: full picker, then a small tag once you choose */
+#buildBar { flex-wrap: wrap; justify-content: center; max-width: 96vw; }
+#buildBar .tip.head { width: 100%; text-align: center; font-weight: bold; font-size: 14px; margin: 0 0 2px; max-width: none; }
+#buildBar.mini { background: transparent; padding: 0; gap: 6px; }
+#buildBar .pill { border: 2px solid #fff9; border-radius: 22px; background: #e67700e6; color: #fff; font-size: 15px; padding: 6px 12px; display: flex; align-items: center; gap: 6px; box-shadow: 0 3px 10px #0006; }
+#buildBar .pill small { font-size: 12px; opacity: 0.9; }
+#buildBar .pill span { font-size: 12px; background: #0004; border-radius: 10px; padding: 2px 7px; }
+#buildBar .pill.done { background: #2b8a3ee6; }
+@media (max-width: 760px) {
+  #buildBar { bottom: 82px !important; }
+  #buildBar:not(.mini) { bottom: 82px !important; max-height: 46vh; overflow-y: auto; }
+  #buildBar:not(.mini) .slot { min-width: 70px; }
+  #buildBar .tip { display: block !important; width: 100%; text-align: center; max-width: none; }
+  #buildBar .pill { font-size: 13px; padding: 5px 10px; }
+}
