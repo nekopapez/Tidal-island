@@ -294,6 +294,12 @@ export class World {
     }
     return top;
   }
+  // Is this point inside a building block or cave rock?
+  pointInBlock(x, y, z) {
+    const i = toCell(x), j = toCell(z);
+    const l = Math.floor((y - cellBase(i, j, this.seed)) / CELL);
+    return l >= 0 && this.blocks.has(cellKey(i, j, l));
+  }
   // Does a body (radius r, feet y, height hgt) at (x,z) hit a block?
   collides(x, z, feetY, r = 0.35, hgt = 1.7) {
     const i0 = toCell(x - r), i1 = toCell(x + r), j0 = toCell(z - r), j1 = toCell(z + r);

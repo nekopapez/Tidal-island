@@ -819,12 +819,22 @@ export class Room {
       const a = this.rng() * Math.PI * 2, r = rMin + this.rng() * (rMax - rMin);
       const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
       const h = this.ground(x, z);
-      if (want === 'water' ? (h < -1.2 && h > -6.5) : want === 'beach' ? isBeach(x, z, this.seed) : h > 0.4) {
+      const ok = want === 'water' ? (h < -1.2 && h > -6.5) : want === 'beach' ? isBeach(x, z, this.seed)
+        : want === 'forest' ? (h > 0.9 && !isBeach(x, z, this.seed) && !this.nearPeople(x, z, 35)) : h > 0.4;
+      if (ok) {
         if (want !== 'water' && this.blockAt(toCell(x), toCell(z), 0)) continue;
         return { x, z };
       }
     }
     return null;
+  }
+  // Is (x,z) close to a player, the camp, or a passenger?
+  nearPeople(x, z, r) {
+    const r2 = r * r;
+    if (dist2(x, z, this.base.x, this.base.z) < r2 || dist2(x, z, this.crash.x, this.crash.z) < r2) return true;
+    for (const p of this.players.values()) if (dist2(x, z, p.x, p.z) < r2) return true;
+    for (const n of this.passengers) if (dist2(x, z, n.x, n.z) < (r * 0.6) ** 2) return true;
+    return false;
   }
   spawnMonster(type, boss = false, at = null) {
     const players = [...this.players.values()].filter(p => !p.escaped);
@@ -836,7 +846,7 @@ export class Room {
         const a = boss ? this.crash.angle : this.rng() * Math.PI * 2;
         const R = coastRadius(a, this.seed) + 6 + this.rng() * 6;
         p = this.ground(Math.cos(a) * R, Math.sin(a) * R) < -1 ? { x: Math.cos(a) * R, z: Math.sin(a) * R } : null;
-      } else if (type === 'crab') p = this.randomPointNear(anchor.x, anchor.z, 25, 60, 'beach');
+      } else if (type === 'crab') p = this.randomPointNear(anchor.x, anchor.z, 40, 80, 'forest');
       else p = this.randomPointNear(anchor.x, anchor.z, 32, 60, 'land');
     }
     if (!p) return;
@@ -978,7 +988,7 @@ export class Room {
       if (tgt) { tx = tgt.x; tz = tgt.z; m.wander = null; }
       else {
         if (!m.wander || dist2(m.x, m.z, m.wander.x, m.wander.z) < 4) {
-          m.wander = m.type === 'serpent' ? this.randomPointNear(m.x, m.z, 5, 20, 'water') : m.type === 'crab' ? this.randomPointNear(m.x, m.z, 4, 15, 'beach') : this.randomPointNear(m.x, m.z, 5, 25, 'land');
+          m.wander = m.type === 'serpent' ? this.randomPointNear(m.x, m.z, 5, 20, 'water') : m.type === 'crab' ? (this.randomPointNear(m.x, m.z, 4, 15, 'forest') || this.randomPointNear(m.x, m.z, 4, 15, 'land')) : this.randomPointNear(m.x, m.z, 5, 25, 'land');
           if (!m.wander) m.wander = { x: m.x, z: m.z };
         }
         tx = m.wander.x; tz = m.wander.z;

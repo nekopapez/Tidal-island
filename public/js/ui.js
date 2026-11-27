@@ -190,7 +190,7 @@ export function refreshPanel() {
 export function helpHtml() {
   return `<ul>
   <li><b>Goal:</b> survive <b>5 tidal waves</b> (one every ${DAYS_PER_WAVE} days). Then a 🚤 speedboat appears: take it to the water to win!</li>
-  <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Wheel zoom · Left click use/hit · E interact · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
+  <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Zoom with wheel, +/− or the ＋/－ buttons · Left click use/hit · E interact · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
   <li>🪓 <b>Chop trees</b> with your axe: small tree = 5 kg wood, big tree = 20 kg. Palms give 🥥 coconuts. Bushes give 🫐 berries.</li>
   <li>✋ You can only carry <b>20 kg</b>. Drop it at the <b>📦 Team Stash</b> (press E) or craft a 🛒 Wagon (140 kg).</li>
   <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>

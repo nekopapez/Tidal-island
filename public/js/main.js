@@ -145,7 +145,7 @@ function onInit(d) {
   L = { x: meP.x, y: meP.y, z: meP.z, vy: 0, ry: 0, onGround: true, swing: 0, moving: false, sprint: false };
   G.L = L;
   G.cam.yaw = Math.atan2(L.x - d.base.x, L.z - d.base.z) + Math.PI;
-  meModel = makeCharacter(look); scene.add(meModel);
+  meModel = makeCharacter(look); meModel.rotation.order = 'YXZ'; scene.add(meModel);
   meModel.add(nameTag(store.get('name', 'You'), '#ffe066'));
   UI.initUI(G);
   bindNetwork();
@@ -184,7 +184,7 @@ function setHeld(model, item, cur) {
   return item;
 }
 function addPlayer(p) {
-  const m = makeCharacter(p.look);
+  const m = makeCharacter(p.look); m.rotation.order = 'YXZ';
   m.add(nameTag(p.name));
   scene.add(m);
   G.players.set(p.id, { id: p.id, name: p.name, look: p.look, model: m, x: p.x, y: p.y, z: p.z, ry: p.ry, tx: p.x, ty: p.y, tz: p.z, tr: p.ry, anim: 0, held: null });
@@ -205,8 +205,8 @@ function updateNpc(id, d) {
     if (n.model) { scene.remove(n.model); world.particles.burst(n.x, terrainHeight(n.x, n.z, G.seed) + 1.5, n.z, '#ffe066', 20, 5); }
     n.state = d.state; n.role = d.role; n.key = key;
     n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
-    if (d.state === 'stone') n.model.userData.parts.armR.rotation.x = -0.8;
-    else { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag(d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker', d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
+    n.model.rotation.order = 'YXZ';
+    if (d.state !== 'stone') { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag(d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker', d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
     n.model.position.set(n.x, terrainHeight(n.x, n.z, G.seed), n.z);
     n.model.rotation.y = n.ry;
     scene.add(n.model);
@@ -367,6 +367,8 @@ function bindInput() {
     else if (k === 'x' && G.buildMode) demolish();
     else if (k === 'escape') { if (G.buildMode) G.toggleBuild(); UI.closePanel(); UI.hideOverlay(); }
     else if (k === 'f') useSelected();
+    else if (k === '=' || k === '+') zoom(0.8);
+    else if (k === '-' || k === '_') zoom(1.25);
     else if (/^[1-9]$/.test(k)) {
       const n = +k - 1;
       if (G.buildMode) { const b = Object.keys(BUILDABLES)[n]; if (b) { G.buildType = b; UI.renderBuildBar(); G.updateGhostModel(); } }
@@ -394,7 +396,10 @@ function bindInput() {
       mouse.rx = e.clientX; mouse.ry = e.clientY;
     }
   });
-  cv.addEventListener('wheel', (e) => { G.cam.dist = Math.max(4, Math.min(40, G.cam.dist * (e.deltaY > 0 ? 1.1 : 0.9))); }, { passive: true });
+  cv.addEventListener('wheel', (e) => { zoom(e.deltaY > 0 ? 1.1 : 0.9); e.preventDefault(); }, { passive: false });
+  $('#zoomIn').onclick = (e) => { e.stopPropagation(); zoom(0.75); };
+  $('#zoomOut').onclick = (e) => { e.stopPropagation(); zoom(1.33); };
+  for (const id of ['#zoomBtns']) for (const ev of ['mousedown', 'pointerdown', 'touchstart']) $(id).addEventListener(ev, e => e.stopPropagation(), { passive: true });
   if (isTouch) bindTouch();
 }
 
@@ -417,7 +422,18 @@ function bindTouch() {
   }, { passive: true });
   const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === touchState.stickId) { touchState.stickId = null; touchState.ix = touchState.iy = 0; knob.style.transform = ''; } if (t.identifier === touchState.camId) touchState.camId = null; } };
   addEventListener('touchend', end); addEventListener('touchcancel', end);
-  $('#c').addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; if (touchState.camId == null) { touchState.camId = t.identifier; touchState.cx = t.clientX; touchState.cy = t.clientY; } }, { passive: true });
+  $('#c').addEventListener('touchstart', (e) => {
+    const t = e.changedTouches[0];
+    if (e.targetTouches.length >= 2) { const [a, b] = e.targetTouches; touchState.pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); touchState.camId = null; return; }
+    if (touchState.camId == null) { touchState.camId = t.identifier; touchState.cx = t.clientX; touchState.cy = t.clientY; }
+  }, { passive: true });
+  $('#c').addEventListener('touchmove', (e) => {
+    if (e.targetTouches.length >= 2 && touchState.pinch) {
+      const [a, b] = e.targetTouches; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      zoom(touchState.pinch / d); touchState.pinch = d;
+    }
+  }, { passive: true });
+  $('#c').addEventListener('touchend', (e) => { if (e.targetTouches.length < 2) touchState.pinch = null; }, { passive: true });
   let holdT = 0;
   $('#tAct').addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); mouse.ldown = true; primaryAction(); holdT = setTimeout(() => { if (G.buildMode) demolish(); }, 650); }, { passive: false });
   $('#tAct').addEventListener('touchend', () => { mouse.ldown = false; clearTimeout(holdT); });
@@ -425,6 +441,7 @@ function bindTouch() {
   $('#tUse').addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); interact('primary'); }, { passive: false });
 }
 
+function zoom(f) { G.cam.dist = Math.max(2.5, Math.min(45, G.cam.dist * f)); }
 G.select = (item) => { G.send('select', { item }); if (G.me) { G.me.selected = item; UI.renderHotbar(G.me); } };
 G.toggleBuild = () => {
   G.buildMode = !G.buildMode;
@@ -724,7 +741,9 @@ function frame() {
     const ox = n.x, oz = n.z;
     n.x += (n.tx - n.x) * k; n.z += (n.tz - n.z) * k;
     let dr = n.tr - n.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; n.ry += dr * k;
-    n.model.position.set(n.x, Math.max(terrainHeight(n.x, n.z, G.seed), -1), n.z); n.model.rotation.y = n.ry;
+    const lying = n.state === 'stone';
+    n.model.position.set(n.x, Math.max(terrainHeight(n.x, n.z, G.seed), -1) + (lying ? 0.3 : 0), n.z);
+    n.model.rotation.set(lying ? -Math.PI / 2 : 0, n.ry, 0);
     if (n.state !== 'stone') {
       if (n.busy) n.swingT = (n.swingT || 0) <= 0 ? 1 : n.swingT - dt * 2.5; else n.swingT = 0;
       animateCharacter(n.model, dt, { moving: Math.hypot(n.x - ox, n.z - oz) > 0.005, swing: Math.max(0, n.swingT) });
@@ -761,8 +780,17 @@ function frame() {
   // camera
   const cam = G.cam;
   const target = new THREE.Vector3(L.x, L.y + 2.2, L.z);
-  const off = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)).multiplyScalar(cam.dist);
-  camera.position.copy(target).add(off);
+  const dir = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
+  let camDist = cam.dist;
+  for (let t = 0.6; t < cam.dist; t += 0.25) {
+    const px = target.x + dir.x * t, py = target.y + dir.y * t, pz = target.z + dir.z * t;
+    if (world.pointInBlock(px, py, pz)) { camDist = Math.max(1.0, t - 0.45); break; }
+  }
+  // snap in when a wall gets in the way, ease back out when it's clear
+  if (G.camDist == null || camDist < G.camDist) G.camDist = camDist;
+  else G.camDist += (camDist - G.camDist) * Math.min(1, dt * 6);
+  camera.position.copy(target).addScaledVector(dir, G.camDist);
+  meModel.visible = G.camDist > 1.4;
   const gy = Math.max(terrainHeight(camera.position.x, camera.position.z, G.seed), world.ocean.position.y) + 0.6;
   if (camera.position.y < gy) camera.position.y = gy;
   if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake = Math.max(0, shake - dt * 0.8); }
