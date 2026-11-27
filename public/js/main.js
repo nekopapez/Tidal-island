@@ -3,7 +3,7 @@ import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_C
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
-  makeStashChest, makePlaneWreck, makeLeanTo, textSprite, emojiSprite, mat, BLOCK_MATS, box,
+  makeStashChest, makePlaneWreck, makeLeanTo, makeTent, textSprite, emojiSprite, mat, BLOCK_MATS, box,
 } from './models.js';
 import * as UI from './ui.js';
 import { Intro, Sound } from './intro.js';
@@ -246,9 +246,10 @@ function addMonster(id, type, boss) {
 
 function addPlaced(p) {
   const old = G.placed.get(p.id); if (old) scene.remove(old.model);
-  const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : makeCrate();
+  const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent() : makeCrate();
   model.position.set(p.x, p.y, p.z);
-  if (p.type !== 'crate') {
+  if (p.type === 'tent') model.rotation.y = Math.atan2(G.base.x - p.x, G.base.z - p.z);
+  if (p.type !== 'crate' && p.type !== 'tent') {
     const light = new THREE.PointLight(p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', 0, p.type === 'campfire' ? 18 : 12, 1.4);
     light.position.y = p.type === 'campfire' ? 1.2 : 2.2; model.add(light); model.userData.light = light;
   }
@@ -299,7 +300,7 @@ function bindNetwork() {
   });
   socket.on('banner', (b) => {
     if (G.cinematic) return;
-    if (b.kind === 'storm') return UI.dayBanner('⛈️ STORM!', 'Lightning and freezing rain are coming. Get under a roof 🛖!', 'danger');
+    if (b.kind === 'storm') return UI.dayBanner('⛈️ STORM!', 'Lightning and freezing rain are coming. Everyone into the tents ⛺!', 'danger');
     if (b.kind === 'day') UI.dayBanner(`DAY ${b.day}`, b.daysLeft <= 1 ? '🌊 THE TIDAL WAVE HITS TONIGHT AT DAWN! 🌊' : b.daysLeft === DAYS_PER_WAVE ? `A new week begins · Tidal wave #${b.wave} in ${b.daysLeft} days` : `${b.daysLeft} days until tidal wave #${b.wave}`, b.daysLeft <= 1 ? 'danger' : 'day');
     else UI.dayBanner(`NIGHT ${b.day}`, b.dayOfWeek >= 5 ? '👹 The monsters are getting stronger...' : '🌙 Stay close to your shelter', 'night');
   });
@@ -624,7 +625,7 @@ function setupGhost() {
   G.updateGhostModel = () => {
     const b = BUILDABLES[G.buildType];
     ghost.scale.set(1, 1, 1);
-    if (!b.block) ghost.scale.set(0.6, G.buildType === 'torch' ? 1 : 0.5, 0.6);
+    if (!b.block) ghost.scale.set(G.buildType === 'tent' ? 2.4 : 0.6, G.buildType === 'torch' ? 1 : G.buildType === 'tent' ? 1.3 : 0.5, G.buildType === 'tent' ? 2.2 : 0.6);
   };
 }
 function updateGhost() {

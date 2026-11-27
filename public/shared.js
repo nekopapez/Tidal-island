@@ -15,6 +15,8 @@ export const STASH_RANGE = 30;       // crafting/building can use the team stash
 export const MAX_PASSENGERS = 18;   // stone passengers around the crash
 export const CASTAWAYS = 8;          // friendly castaways living in the jungle
 export const RECRUIT_COST = { berries: 4, coconut: 1 };
+export const TENT_RADIUS = 3.2;      // how close you must be to a tent to stay dry
+export const TENT_BEDS = 6;          // helpers that fit in one tent
 
 export const SPEEDS = {
   normal: { label: 'Normal (2½ min days, wave every ~17 min)', daySeconds: 150 },
@@ -75,6 +77,7 @@ export const BUILDABLES = {
   iron_block: { name: 'Iron Wall', icon: '🔳', cost: { iron: 5 }, hp: 500, block: true },
   campfire: { name: 'Campfire', icon: '🔥', cost: { wood: 5, rocks: 4 }, hp: 60 },
   torch: { name: 'Torch', icon: '🕯️', cost: { wood: 1, coal: 1 }, hp: 20 },
+  tent: { name: 'Tent', icon: '⛺', cost: { leaves: 10, wood: 6 }, hp: 80, shelter: true },
   thatch_roof: { name: 'Roof', icon: '🛖', cost: { leaves: 6, wood: 2 }, hp: 60, block: true, roof: true },
   crate: { name: 'Stash Crate', icon: '📦', cost: { wood: 10 }, hp: 120 },
 };

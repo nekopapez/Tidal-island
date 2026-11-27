@@ -1,7 +1,7 @@
 // One island = one Room. The server runs the whole simulation; browsers just draw it.
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
-  STASH_RANGE, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
+  STASH_RANGE, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, TENT_RADIUS, TENT_BEDS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
   MONSTERS, ISLAND_LIMIT, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
@@ -1153,11 +1153,21 @@ export class Room {
       if (n.state !== 'awake') continue;
       n.busy = false;
       // run for cover when a storm comes
-      if (sheltering && this._spots?.length && !this.covered(n.x, n.z, this.ground(n.x, n.z))) {
-        let best = null, bd = Infinity;
-        for (const sp of this._spots) { const d = dist2(sp.x, sp.z, n.x, n.z); if (d < bd) { bd = d; best = sp; } }
-        if (best && bd < 120 * 120) { this.walk(n, best.x, best.z, 4.5, dt); n.moved = true; continue; }
+      if (sheltering && this._spots?.length) {
+        if (!n.bed || !this._spots.includes(n.bed)) {
+          const taken = new Set(this.passengers.map(o => o !== n && o.bed).filter(Boolean));
+          let best = null, bd = Infinity;
+          for (const sp of this._spots) { if (taken.has(sp)) continue; const d = dist2(sp.x, sp.z, n.x, n.z); if (d < bd) { bd = d; best = sp; } }
+          n.bed = best;
+        }
+        if (n.bed && dist2(n.bed.x, n.bed.z, n.x, n.z) < 150 * 150) {
+          if (!this.walk(n, n.bed.x, n.bed.z, 4.8, dt)) { n.moved = true; continue; }
+          const tent = n.bed.tent && this.placed.get(n.bed.tent);
+          if (tent) n.ry = Math.atan2(tent.x - n.x, tent.z - n.z);
+          n.moved = true; continue;
+        }
       }
+      if (!sheltering) n.bed = null;
       if (sheltering && this.covered(n.x, n.z, this.ground(n.x, n.z))) { n.moved = true; continue; }
       if (n.hp < 60 && !this.storm) n.hp = Math.min(60, n.hp + dt * 0.5);
       if (n.role === 'worker') this.workerAI(n, dt);
@@ -1240,6 +1250,7 @@ export class Room {
   // ------------------------------------------------ storms
   // Is there a roof (any block) somewhere above this spot?
   covered(x, z, y) {
+    for (const pl of this.placed.values()) if (pl.type === 'tent' && dist2(pl.x, pl.z, x, z) < TENT_RADIUS * TENT_RADIUS) return true;
     const i = toCell(x), j = toCell(z);
     const L = Math.max(0, Math.floor((y - cellBase(i, j, this.seed) + 0.2) / CELL));
     for (let l = L + 1; l <= L + 6; l++) if (this.blocks.has(cellKey(i, j, l))) return true;
@@ -1248,6 +1259,11 @@ export class Room {
   // Spots under a roof where helpers can wait out a storm
   shelterSpots() {
     const spots = [], seen = new Set();
+    // tents first: each one has beds in a little circle inside it
+    for (const pl of this.placed.values()) {
+      if (pl.type !== 'tent') continue;
+      for (let k = 0; k < TENT_BEDS; k++) { const a = k / TENT_BEDS * Math.PI * 2; spots.push({ x: pl.x + Math.cos(a) * 1.3, z: pl.z + Math.sin(a) * 1.3, tent: pl.id }); }
+    }
     for (const b of this.blocks.values()) {
       if (b.l < 1) continue;
       const ck = b.i + ',' + b.j;
@@ -1263,7 +1279,11 @@ export class Room {
     if (!this.storm && this.time >= this.nextStormAt - warnTime) {
       const dur = Math.max(35, this.daySeconds * 0.3);
       this.storm = { phase: 'warning', start: this.nextStormAt, end: this.nextStormAt + dur, strikeAt: this.nextStormAt + 2 };
-      this.msg('⛈️ A big STORM is coming! Get under a roof 🛖 and bring your helpers inside!', 'danger');
+      this.msg('⛈️ A big STORM is coming! Get into a ⛺ tent or under a 🛖 roof. Your helpers will head to your tents!', 'danger');
+      const helpers = this.passengers.filter(n => n.state === 'awake').length;
+      const beds = this.shelterSpots().length;
+      if (helpers && !beds) this.msg(`⚠️ Your ${helpers} helper${helpers > 1 ? 's have' : ' has'} no shelter! Build a ⛺ Tent (10 leaves, 6 wood) fast or they'll get hurt!`, 'danger');
+      else if (helpers > beds) this.msg(`⚠️ Only ${beds} of your ${helpers} helpers fit in your shelters. Build another ⛺ Tent!`, 'warn');
       this.broadcast('banner', { kind: 'storm' });
     }
     const st = this.storm;

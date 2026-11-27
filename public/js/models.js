@@ -355,6 +355,24 @@ export function makeStashChest() {
   return g;
 }
 
+// a tent your helpers sleep in during storms
+export function makeTent() {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshLambertMaterial({ color: '#d9822b', side: THREE.DoubleSide, flatShading: true });
+  const shape = new THREE.Shape(); shape.moveTo(-2.4, 0); shape.lineTo(0, 2.6); shape.lineTo(2.4, 0); shape.lineTo(-2.4, 0);
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 4.4, bevelEnabled: false }), cloth);
+  body.position.z = -2.2; body.castShadow = true; g.add(body);
+  // dark doorway + stripes + poles
+  const door = new THREE.Mesh(new THREE.ShapeGeometry((() => { const d = new THREE.Shape(); d.moveTo(-0.9, 0); d.lineTo(0, 1.9); d.lineTo(0.9, 0); return d; })()), mat('#3a2412', { side: THREE.DoubleSide }));
+  door.position.set(0, 0.02, 2.22); g.add(door);
+  g.add(part(0.12, 2.9, 0.12, '#6b4423', 0, 1.35, 2.3), part(0.12, 2.9, 0.12, '#6b4423', 0, 1.35, -2.3));
+  g.add(part(0.06, 0.06, 4.8, '#6b4423', 0, 2.62, 0));
+  for (const z of [-1.2, 0, 1.2]) { const st = part(0.05, 2.0, 0.08, '#f4f1e6', -1.2, 1.3, z); st.rotation.z = 0.73; g.add(st); }
+  for (const [x, z] of [[-2.6, 2.4], [2.6, 2.4], [-2.6, -2.4], [2.6, -2.4]]) g.add(part(0.12, 0.4, 0.12, '#8b5a2b', x, 0.2, z));
+  const label = textSprite('⛺ Tent', { size: 24 }); label.position.y = 3.6; g.add(label);
+  return g;
+}
+
 // a castaway's little lean-to camp
 export function makeLeanTo() {
   const g = new THREE.Group();

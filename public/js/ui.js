@@ -95,7 +95,7 @@ export function renderClock(c) {
   const w = $('#waveTxt');
   const daysLeft = Math.ceil((c.nextWave - c.time) / c.daySeconds);
   if (c.wave) { w.textContent = '🌊🌊 TIDAL WAVE INCOMING! 🌊🌊'; w.className = 'danger'; }
-  else if (c.storm) { w.textContent = c.storm.phase === 'warning' ? `⛈️ Storm in ${c.storm.left}s! Get under a roof!` : `🌧️⚡ STORM! ${c.storm.left}s left · stay under a roof`; w.className = 'danger'; }
+  else if (c.storm) { w.textContent = c.storm.phase === 'warning' ? `⛈️ Storm in ${c.storm.left}s! Get to a tent ⛺!` : `🌧️⚡ STORM! ${c.storm.left}s left · stay in a tent ⛺`; w.className = 'danger'; }
   else if (c.dir) {
     const secs = Math.max(0, Math.round(c.nextWave - c.time));
     w.textContent = `🌊 Wave #${c.waveNum} from the ${c.dir.name} in ${secs > 90 ? Math.ceil(secs / 60) + ' min' : secs + 's'}! Build walls on that side!`;
@@ -238,7 +238,7 @@ export function helpHtml() {
   <li>✋ You can only carry <b>20 kg</b>. Drop it at the <b>📦 Team Stash</b> (press E) or craft a 🛒 Wagon (140 kg).</li>
   <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>
   <li>🏝️ <b>Castaways</b> (yellow dots on the map) live alone in the jungle. Bring them 4 🫐 berries and 1 🥥 coconut and they'll join you as workers or soldiers!</li>
-  <li>⛈️ <b>Storms</b> roll in every couple of days. Freezing rain and lightning hurt anyone outside. Build a 🛖 <b>Roof</b> (leaves + wood) on top of your walls and get everyone under it! Roofs can stick out sideways from a wall.</li>
+  <li>⛈️ <b>Storms</b> roll in every couple of days. Freezing rain and lightning hurt anyone outside. Build a ⛺ <b>Tent</b> (10 leaves, 6 wood): when a storm comes, your workers and soldiers <b>walk to your tents on their own</b> (6 fit in each tent). No tent means they get hurt! You can also build a 🛖 <b>Roof</b> on top of your walls; roofs can stick out sideways from a wall.</li>
   <li>🗿 The other passengers were turned to stone. Revive them (20 kg wood, 8 leaves, 3 rocks, 1 coconut) as 🪓 <b>Workers</b> (gather for you) or 🛡️ <b>Soldiers</b> (guard your shelter).</li>
   <li>🍗 Keep food and 💧 water up. Fish with a 🎣 rod, hunt 🦀 crabs, cook at a 🔥 campfire. Fill a bottle in the ocean and <b>boil it for 10 seconds</b> at a campfire for fresh water, or find a <b>stream</b>: you can drink from it, fill bottles with fresh water, and fish there.</li>
   <li>🌙 At night zombies, gremlins and dragons come out. Gremlins love smashing walls! Sea serpents lurk near the shore.</li>

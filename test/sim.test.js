@@ -218,3 +218,29 @@ test('storms hurt people outside but not under a roof', () => {
   assert.ok(a.hp >= 99, 'sheltered player is fine: ' + a.hp);
   assert.ok(b.hp < 99 || b.down, 'exposed player got hurt: ' + b.hp);
 });
+
+test('helpers walk to the tent in a storm; without a tent they get hurt', () => {
+  for (const withTent of [true, false]) {
+    const { room } = mkRoom({ speed: 'normal' });
+    const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
+    room.noSpawn = true;
+    const helpers = room.passengers.filter(n => n.state === 'stone').slice(0, 3);
+    for (const n of helpers) { n.state = 'awake'; n.role = 'worker'; n.hp = 60; }
+    if (withTent) { a.inv = { leaves: 10, wood: 6 }; room.handle('a', 'build', { type: 'tent', x: a.x + 3, z: a.z }); }
+    room.nextStormAt = room.time + 3;
+    let minHp = 60, snap = null;
+    for (let k = 0; k < 600; k++) {
+      a.food = a.water = a.hp = 100; room.tick(0.1);
+      for (const n of helpers) minHp = Math.min(minHp, n.hp);
+      if (!snap && room.storm?.phase === 'raging' && room.time > room.storm.start + 10) snap = helpers.map(n => ({ x: n.x, z: n.z }));
+    }
+    if (withTent) {
+      const tent = [...room.placed.values()].find(p => p.type === 'tent');
+      assert.ok(tent, 'tent built');
+      for (const n of snap) assert.ok(Math.hypot(n.x - tent.x, n.z - tent.z) < 3.2, 'helper is in the tent during the storm');
+      assert.ok(minHp > 45, 'helpers stayed mostly safe: ' + minHp);
+    } else {
+      assert.ok(minHp < 45, 'helpers got hurt without shelter: ' + minHp);
+    }
+  }
+});
