@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, DAYS_PER_WAVE, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
@@ -34,6 +34,7 @@ function setupLobby() {
   $('#room').value = new URLSearchParams(location.search).get('island') || store.get('room', 'MAIN');
   $('#speed').innerHTML = Object.entries(SPEEDS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
   $('#speed').value = store.get('speed', 'normal');
+  $('#gfx').value = store.get('gfx', isTouch ? 'fast' : 'fancy');
   const renderPickers = () => {
     document.querySelectorAll('.picker').forEach(p => {
       const k = p.dataset.k;
@@ -82,7 +83,7 @@ function setupLobby() {
 function play() {
   const name = $('#name').value.trim() || 'Survivor' + Math.floor(Math.random() * 100);
   const room = ($('#room').value.trim() || 'MAIN').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MAIN';
-  store.set('name', name); store.set('room', room); store.set('speed', $('#speed').value);
+  store.set('name', name); store.set('room', room); store.set('speed', $('#speed').value); store.set('gfx', $('#gfx').value);
   $('#play').disabled = true; $('#play').textContent = 'Flying to the island... ✈️';
   startGame({ name, room, speed: $('#speed').value });
 }
@@ -121,13 +122,15 @@ function onInit(d) {
   history.replaceState(null, '', '?island=' + d.code);
   // three.js
   renderer = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: !isTouch });
-  renderer.setPixelRatio(Math.min(isTouch ? 1.5 : 2, devicePixelRatio));
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  const fast = store.get('gfx', isTouch ? 'fast' : 'fancy') === 'fast';
+  renderer.setPixelRatio(Math.min(fast ? 1 : 1.5, devicePixelRatio));
+  renderer.shadowMap.enabled = !fast; renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
+  camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
   onResize(); addEventListener('resize', onResize);
-  world = new World(scene, d.seed);
+  world = new World(scene, d.seed, { fast });
   G.world = world;
   world.setNodes(d.nodes);
   for (const b of d.blocks) world.setBlock(b);
@@ -167,7 +170,7 @@ function onInit(d) {
 function showWelcomeHelp() {
   if (!store.get('seenHelp', false)) {
     store.set('seenHelp', true);
-    UI.overlay(`<h1>🏝️ You crashed!</h1><p>Your plane went down on a cursed island. The other passengers were turned to <b>stone</b>.<br>A <b>tidal wave</b> hits every 12 days. Survive <b>5 waves</b> to escape!</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
+    UI.overlay(`<h1>🏝️ You crashed!</h1><p>Your plane went down on a cursed island. The other passengers were turned to <b>stone</b>.<br>A <b>tidal wave</b> hits every 7 days. Survive <b>5 waves</b> to escape!</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
   }
 }
 
@@ -277,13 +280,18 @@ function bindNetwork() {
   socket.on('snap', onSnap);
   socket.on('me', (d) => { G.me = d; UI.renderStats(d); UI.renderHotbar(d); if (G.panel) UI.refreshPanel(); if (G.buildMode) UI.renderBuildBar(); });
   socket.on('stash', (s) => { G.stash = s; if (G.panel) UI.refreshPanel(); if (G.buildMode) UI.renderBuildBar(); });
-  socket.on('msg', (m) => { UI.log(m.text, m.kind); if (m.kind === 'danger' && m.text.includes('TIDAL')) UI.bigMsg(m.text.includes('IS HERE') ? '🌊 TIDAL WAVE! 🌊' : '🌊 Wave tomorrow!', 3500, '#a5d8ff'); });
+  socket.on('msg', (m) => { UI.log(m.text, m.kind); if (m.kind === 'danger' && m.text.includes('IS HERE')) UI.bigMsg('🌊 TIDAL WAVE! 🌊', 3500, '#a5d8ff'); });
   socket.on('chat', (c) => {
     UI.log(`${c.name}: ${c.text}`, 'chat');
     const p = c.id === G.you ? { model: meModel } : G.players.get(c.id);
     if (p) { const s = textSprite(c.text, { size: 26, bg: 'rgba(255,255,255,0.9)', color: '#222' }); s.position.y = 4.4; p.model.add(s); setTimeout(() => p.model.remove(s), 5000); }
   });
   socket.on('gain', (lines) => UI.gain(lines));
+  socket.on('banner', (b) => {
+    if (G.cinematic) return;
+    if (b.kind === 'day') UI.dayBanner(`DAY ${b.day}`, b.daysLeft <= 1 ? '🌊 THE TIDAL WAVE HITS TONIGHT AT DAWN! 🌊' : b.daysLeft === DAYS_PER_WAVE ? `A new week begins · Tidal wave #${b.wave} in ${b.daysLeft} days` : `${b.daysLeft} days until tidal wave #${b.wave}`, b.daysLeft <= 1 ? 'danger' : 'day');
+    else UI.dayBanner(`NIGHT ${b.day}`, b.dayOfWeek >= 5 ? '👹 The monsters are getting stronger...' : '🌙 Stay close to your shelter', 'night');
+  });
   socket.on('node', (n) => world.setNodeAlive(n.id, n.alive, n.shake));
   socket.on('block', (b) => {
     if (b.removed) {
@@ -694,7 +702,7 @@ function updateLocal(dt) {
     const nx = L.x + mx * speed * dt, nz = L.z + mz * speed * dt;
     if (!blocked(nx, L.z)) L.x = nx;
     if (!blocked(L.x, nz)) L.z = nz;
-    const r = Math.hypot(L.x, L.z); if (r > 132) { L.x *= 132 / r; L.z *= 132 / r; }
+    const r = Math.hypot(L.x, L.z); if (r > ISLAND_LIMIT - 3) { L.x *= (ISLAND_LIMIT - 3) / r; L.z *= (ISLAND_LIMIT - 3) / r; }
   }
   // gravity + jumping
   const ground = world.standHeight(L.x, L.z, L.y);

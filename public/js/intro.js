@@ -18,7 +18,7 @@ const CAPTIONS = [
   [32, 'Everyone...'],
   [34.5, '...except YOU.'],
   [38.5, 'Collect 🪵 wood, 🍃 leaves, 🪨 rocks and 🥥 coconuts to wake them up.'],
-  [43, 'A 🌊 tidal wave hits every 12 days. Survive 5 waves to escape!'],
+  [43, 'A 🌊 tidal wave hits every 7 days. Survive 5 waves to escape!'],
 ];
 export const INTRO_LENGTH = 49;
 

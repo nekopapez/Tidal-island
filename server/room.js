@@ -2,7 +2,7 @@
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
   STASH_RANGE, MAX_PASSENGERS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
-  MONSTERS, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
+  MONSTERS, ISLAND_LIMIT, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
 const TICK = 0.1;
@@ -65,9 +65,9 @@ export class Room {
     const R = coastRadius(crashAngle, seed);
     this.crash = {
       angle: crashAngle,
-      x: Math.cos(crashAngle) * R * 0.9, z: Math.sin(crashAngle) * R * 0.9,
+      x: Math.cos(crashAngle) * R * 0.945, z: Math.sin(crashAngle) * R * 0.945,
     };
-    this.base = { x: Math.cos(crashAngle) * R * 0.78, z: Math.sin(crashAngle) * R * 0.78 };
+    this.base = { x: Math.cos(crashAngle) * R * 0.855, z: Math.sin(crashAngle) * R * 0.855 };
     this.spawn = { x: this.base.x - Math.cos(crashAngle) * 4, z: this.base.z - Math.sin(crashAngle) * 4 };
 
     // Caves (domes of unbreakable rock with ores inside)
@@ -76,9 +76,9 @@ export class Room {
       let x, z, tries = 0;
       do {
         const a = crashAngle + Math.PI * (0.55 + c * 0.45) + (rng() - 0.5) * 0.4;
-        const r = 28 + rng() * 42;
+        const r = 45 + rng() * 70;
         x = Math.cos(a) * r; z = Math.sin(a) * r; tries++;
-      } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 40 * 40) || riverAt(x, z, this.seed).d < 16));
+      } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 55 * 55) || riverAt(x, z, this.seed).d < 16));
       const entrance = Math.atan2(-z, -x) + (rng() - 0.5); // roughly faces island center
       this.caves.push({ x, z, entrance });
       this.buildCave(x, z, entrance);
@@ -94,7 +94,7 @@ export class Room {
       for (let t = 0; t < 60; t++) {
         const a = rng() * Math.PI * 2;
         const R2 = coastRadius(a, seed);
-        const r = beach ? R2 * (0.86 + rng() * 0.12) : Math.sqrt(rng()) * R2 * 0.82;
+        const r = beach ? R2 * (0.915 + rng() * 0.075) : Math.sqrt(rng()) * R2 * 0.885;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
         if (!blocked(x, z) && this.ground(x, z) > 0.2 && riverAt(x, z, seed).d > riverAt(x, z, seed).w + 2) return { x, z };
       }
@@ -105,13 +105,13 @@ export class Room {
       const id = this.id('n');
       this.nodes.set(id, { id, type, x: p.x, z: p.z, hp: NODE_TYPES[type].hp, alive: true, respawnAt: 0 });
     };
-    for (let i = 0; i < 150; i++) addNode('small_tree', randomLand(false));
-    for (let i = 0; i < 90; i++) addNode('big_tree', randomLand(false));
-    for (let i = 0; i < 55; i++) addNode('palm', randomLand(true));
-    for (let i = 0; i < 70; i++) addNode('bush', randomLand(false));
-    for (let i = 0; i < 110; i++) addNode('leaf_bush', randomLand(false));
-    for (let i = 0; i < 40; i++) addNode('rock', randomLand(rng() < 0.4));
-    for (let i = 0; i < 35; i++) addNode('boulder', randomLand(false));
+    for (let i = 0; i < 340; i++) addNode('small_tree', randomLand(false));
+    for (let i = 0; i < 200; i++) addNode('big_tree', randomLand(false));
+    for (let i = 0; i < 110; i++) addNode('palm', randomLand(true));
+    for (let i = 0; i < 150; i++) addNode('bush', randomLand(false));
+    for (let i = 0; i < 240; i++) addNode('leaf_bush', randomLand(false));
+    for (let i = 0; i < 90; i++) addNode('rock', randomLand(rng() < 0.4));
+    for (let i = 0; i < 80; i++) addNode('boulder', randomLand(false));
     // a few starter resources close to camp
     for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
@@ -135,7 +135,7 @@ export class Room {
       this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: 60, owner: null });
     }
 
-    for (let k = 0; k < 10; k++) this.spawnChest(false);
+    for (let k = 0; k < 18; k++) this.spawnChest(false);
     this.randomLand = randomLand;
   }
 
@@ -162,7 +162,7 @@ export class Room {
     let p = null;
     for (let t = 0; t < 40 && !p; t++) {
       const a = rng() * Math.PI * 2, R = coastRadius(a, this.seed);
-      const r = washed ? R * (0.9 + rng() * 0.07) : Math.sqrt(rng()) * R * 0.8;
+      const r = washed ? R * (0.93 + rng() * 0.05) : Math.sqrt(rng()) * R * 0.86;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (this.ground(x, z) > 0.1 && !this.blockAt(toCell(x), toCell(z), 0) && !isRiver(x, z, this.seed)) p = { x, z };
     }
@@ -701,7 +701,10 @@ export class Room {
     const prevDay = this.day, wasNight = this.isNight;
     this.time += dt;
     if (this.day !== prevDay) this.onNewDay();
-    if (!wasNight && this.isNight) this.msg(`🌙 Night ${this.day} falls... monsters are coming out!`, 'warn');
+    if (!wasNight && this.isNight) {
+      this.msg(`🌙 Night ${this.day} falls... monsters are coming out!`, 'warn');
+      this.broadcast('banner', { kind: 'night', day: this.day, dayOfWeek: ((this.day - 1) % DAYS_PER_WAVE) + 1 });
+    }
     if (wasNight && !this.isNight) this.onDawn();
 
     this.updatePlayers(dt);
@@ -734,6 +737,7 @@ export class Room {
 
   onNewDay() {
     const daysLeft = Math.ceil((this.nextWaveTime - this.time) / this.daySeconds);
+    this.broadcast('banner', { kind: 'day', day: this.day, dayOfWeek: ((this.day - 1) % DAYS_PER_WAVE) + 1, daysLeft, wave: this.wavesSurvived + 1 });
     if (daysLeft === 1) {
       const dirs = [['NORTH', 0, 1], ['SOUTH', 0, -1], ['EAST', -1, 0], ['WEST', 1, 0]];
       // vx,vz = direction the water travels. "from the north" means it travels south (+z is south on our map)
@@ -878,7 +882,7 @@ export class Room {
     }
     if (!p) return;
     const def = MONSTERS[type];
-    const hpScale = 1 + this.wavesSurvived * 0.25;
+    const hpScale = 1 + this.wavesSurvived * 0.25 + (((this.day - 1) % DAYS_PER_WAVE)) * 0.04;
     const maxHp = Math.round((boss ? 600 : def.hp) * hpScale);
     const id = this.id('m');
     const m = { id, type, x: p.x, z: p.z, y: 0, ry: 0, hp: maxHp, maxHp, boss, target: null, retarget: 0, attackAt: -9, wander: null, hitAt: -9, night: this.isNight };
@@ -898,7 +902,8 @@ export class Room {
     const count = (t) => { let n = 0; for (const m of this.monsters.values()) if (t.includes(m.type)) n++; return n; };
     const w = this.wavesSurvived;
     if (this.isNight && !this.wave) {
-      const cap = this.day === 1 ? 1 + nPlayers : Math.min(32, 3 + 3 * w + 2 * nPlayers + (this.day > 3 ? 2 : 0));
+      const dayOfWeek = ((this.day - 1) % DAYS_PER_WAVE) + 1; // 1..7
+      const cap = this.day === 1 ? 1 + nPlayers : Math.min(36, 2 + 3 * w + 2 * nPlayers + dayOfWeek);
       if (count(['zombie', 'gremlin', 'dragon']) < cap) {
         const r = this.rng();
         const dragons = count(['dragon']);
@@ -1285,7 +1290,7 @@ export class Room {
     // things wash up on the beach
     for (let k = 0; k < 5; k++) this.spawnChest(true);
     for (let k = 0; k < 10; k++) {
-      const a = this.rng() * Math.PI * 2, R = coastRadius(a, this.seed) * 0.92;
+      const a = this.rng() * Math.PI * 2, R = coastRadius(a, this.seed) * 0.95;
       this.dropPickup(this.rng() < 0.75 ? 'wood' : 'stone', 3 + Math.floor(this.rng() * 5), Math.cos(a) * R, Math.sin(a) * R, 1);
     }
     if (this.wavesSurvived >= WAVES_TO_WIN) {
@@ -1295,7 +1300,6 @@ export class Room {
   }
 }
 
-const ISLAND_LIMIT = 135;
 function m_SEA() { return -0.6; }
 
 export function costText(cost) {

@@ -32,7 +32,8 @@
         <div class="row"><label>Island code</label><input id="room" maxlength="8" placeholder="e.g. GRAYSON"></div>
         <p class="hint">Friends who type the same code land on the same island.</p>
         <div class="row"><label>Day length</label><select id="speed"></select></div>
-        <p class="hint">Day length is set when an island is first created. 12 days until each tidal wave.</p>
+        <p class="hint">Day length is set when an island is first created. 7 days until each tidal wave.</p>
+        <div class="row"><label>Graphics</label><select id="gfx"><option value="fancy">Fancy (shadows, lots of grass)</option><option value="fast">Fast (for slower computers)</option></select></div>
         <button id="play" class="big">▶ PLAY</button>
         <h3>Islands online now</h3>
         <div id="roomList"><p class="hint">Looking...</p></div>
@@ -51,7 +52,7 @@
         <li>✋ You can only carry 20 kg in your hands. Drop materials at the <b>📦 Team Stash</b> or craft a <b>🛒 Wagon</b>.</li>
         <li>🗿 Spend 20 kg wood, 8 leaves, 3 rocks and 1 coconut to <b>revive a stone passenger</b> as a Worker or a Soldier (up to 12).</li>
         <li>🧱 Build walls: wood (weak), stone (stronger), iron (strongest). The wave comes from the direction shown the day before!</li>
-        <li>🌊 Every 12 days a tidal wave hits. Survive 5 waves and a 🚤 speedboat unlocks. Drive it into the water to win!</li>
+        <li>🌊 Every 7 days a tidal wave hits. Survive 5 waves and a 🚤 speedboat unlocks. Drive it into the water to win!</li>
       </ul>
     </details>
   </div>
@@ -73,6 +74,7 @@
     <div id="dayTxt"></div>
     <div id="waveTxt"></div>
     <div class="daybar"><i></i></div>
+    <div id="week"></div>
   </div>
 
   <div id="mapBox">
@@ -97,6 +99,7 @@
   <div id="crosshair">+</div>
   <div id="progress" hidden><div><i></i></div><span></span></div>
   <div id="bigMsg"></div>
+  <div id="dayBanner"><h1></h1><p></p></div>
 
   <div id="hotbar"></div>
   <div id="buildBar" hidden></div>

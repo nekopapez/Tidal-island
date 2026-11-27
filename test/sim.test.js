@@ -125,7 +125,7 @@ test('surviving 5 waves gives a speedboat and escaping wins', () => {
   assert.ok(a.tools.includes('speedboat'));
   // walk to the water
   const ang = room.crash.angle;
-  for (let r = 100; r < 140; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
+  for (let r = 120; r < 230; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
   room.handle('a', 'interact', { kind: 'escape' });
   assert.ok(a.escaped);
   assert.ok(sent.some(s => s[1] === 'victory'));

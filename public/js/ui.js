@@ -30,6 +30,14 @@ export function bigMsg(text, ms = 2500, color = '#fff') {
   clearTimeout(bigT); bigT = setTimeout(() => b.classList.remove('show'), ms);
 }
 
+let bannerT = 0;
+export function dayBanner(title, sub, kind = 'day') {
+  const b = $('#dayBanner');
+  b.className = 'show ' + kind;
+  b.querySelector('h1').textContent = title; b.querySelector('p').textContent = sub;
+  clearTimeout(bannerT); bannerT = setTimeout(() => { b.className = kind; }, 4200);
+}
+
 // ---------- stats + clock ----------
 export function renderStats(me) {
   if (!me) return;
@@ -64,6 +72,11 @@ export function renderClock(c) {
     w.className = 'warn';
   } else { w.textContent = `🌊 Tidal wave #${c.waveNum} in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`; w.className = ''; }
   $('.daybar i').style.width = (c.frac * 100) + '%';
+  // 7-day tracker: one box per day of this wave's week
+  const dow = ((c.day - 1) % DAYS_PER_WAVE) + 1;
+  const wk = $('#week');
+  const html = Array.from({ length: DAYS_PER_WAVE }, (_, k) => `<i class="${k + 1 < dow ? 'done' : k + 1 === dow ? 'now' : ''}${k + 1 === DAYS_PER_WAVE ? ' wave' : ''}">${k + 1 === DAYS_PER_WAVE ? '🌊' : k + 1}</i>`).join('');
+  if (wk.dataset.h !== html) { wk.dataset.h = html; wk.innerHTML = html; }
   $('#wavesDone').textContent = `🌊 Waves survived: ${c.survived}/${c.win}`;
   $('#vignette').classList.toggle('night', night && !$('#vignette').classList.contains('hit'));
 }
@@ -213,7 +226,7 @@ export function hideOverlay() { $('#overlay').hidden = true; }
 
 // ---------- minimap ----------
 let mapBase = null;
-const MAP_R = 150;
+const MAP_R = 210;
 function toMap(x, z, W) { return [W / 2 + x / MAP_R * W / 2, W / 2 + z / MAP_R * W / 2]; }
 export function drawMinimap() {
   const cv = $('#minimap'), ctx = cv.getContext('2d'), W = cv.width;
@@ -225,7 +238,8 @@ export function drawMinimap() {
       const x = (px - W / 2) / (W / 2) * MAP_R, z = (py - W / 2) / (W / 2) * MAP_R;
       const h = terrainHeight(x, z, G.seed);
       if (isRiver(x, z, G.seed)) m.fillStyle = '#4dabf7';
-      else if (h > 0.9) m.fillStyle = h > 2.4 ? '#2b8a3e' : '#37b24d';
+      else if (h > 9) m.fillStyle = '#8c8478';
+      else if (h > 0.9) m.fillStyle = h > 5 ? '#2f7a32' : h > 2.4 ? '#2b8a3e' : '#37b24d';
       else if (h > -0.05) m.fillStyle = '#ffe8a3';
       else if (h > -3) m.fillStyle = '#4dabf7';
       else continue;

@@ -4,7 +4,7 @@ A multiplayer, Roblox-style 3D island survival game that runs in the browser. De
 
 Your plane crashed on a cursed island. Chop trees, mine caves, revive the stone passengers as workers and soldiers,
 fight zombies, gremlins, dragons, rock crabs and sea serpents, and build a shelter strong enough to survive a
-tidal wave every 12 days. Survive 5 waves and a speedboat appears so you can escape.
+tidal wave every 7 days (like the Roblox "7 days" survival games: a big DAY banner every morning, a 7-day tracker, and nights that get harder as the week goes on). Survive 5 waves and a speedboat appears so you can escape.
 
 ## Play
 Open the site, pick a name and outfit, type an island code, and press Play. Friends who type the same code join the same island.
