@@ -185,3 +185,21 @@ body.touch #log { top: 130px; font-size: 12px; }
 #zoomBtns button { width: 64px; height: 44px; border-radius: 12px; border: 3px solid #fff8; background: #0009; color: #fff; font-size: 24px; font-weight: bold; line-height: 1; }
 #zoomBtns button:active { background: #f59f00cc; }
 @media (max-width: 760px) { #zoomBtns { top: 360px; right: 6px; } #zoomBtns button { width: 48px; height: 38px; font-size: 20px; } }
+
+/* ---------- intro movie ---------- */
+#game.cinema #stats, #game.cinema #clock, #game.cinema #mapBox, #game.cinema #log, #game.cinema #gains, #game.cinema #sideBtns,
+#game.cinema #zoomBtns, #game.cinema #prompt, #game.cinema #target, #game.cinema #hotbar, #game.cinema #touch, #game.cinema #crosshair,
+#game.cinema #progress, #game.cinema #buildBar, #game.cinema #bigMsg, #game.cinema #panel { display: none !important; }
+#cinema { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
+.cbar { position: absolute; left: 0; right: 0; height: 11vh; background: #000; }
+.cbar.top { top: 0; } .cbar.bot { bottom: 0; }
+#cineFade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.4s; }
+#cineCap { position: absolute; left: 50%; bottom: 13vh; transform: translateX(-50%); max-width: 90vw; text-align: center; font-size: clamp(18px, 3vw, 30px);
+  font-weight: bold; text-shadow: 0 2px 6px #000, 0 0 2px #000; opacity: 0; transition: opacity 0.5s; }
+#cineCap.show { opacity: 1; }
+#cineTitle { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(0.8); text-align: center; opacity: 0; transition: all 1s; width: 92vw; }
+#cineTitle.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+#cineTitle h1 { font-size: clamp(40px, 9vw, 96px); }
+#cineTitle p { font-size: clamp(16px, 2.6vw, 24px); font-weight: bold; text-shadow: 0 2px 6px #000; }
+#skipIntro { position: absolute; right: 18px; bottom: calc(11vh + 14px); pointer-events: auto; border: 2px solid #fff8; background: #0008; color: #fff;
+  font-size: 16px; font-weight: bold; padding: 8px 16px; border-radius: 12px; }

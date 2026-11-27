@@ -6,6 +6,7 @@ import {
   makeStashChest, makePlaneWreck, textSprite, emojiSprite, mat, BLOCK_MATS, box,
 } from './models.js';
 import * as UI from './ui.js';
+import { Intro } from './intro.js';
 
 const $ = (s) => document.querySelector(s);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window && navigator.maxTouchPoints > 0;
@@ -134,7 +135,7 @@ function onInit(d) {
   const stash = makeStashChest(); stash.position.set(d.base.x, terrainHeight(d.base.x, d.base.z, d.seed), d.base.z);
   stash.rotation.y = Math.atan2(-d.base.x, -d.base.z); scene.add(stash);
   const plane = makePlaneWreck(); plane.position.set(d.crash.x, terrainHeight(d.crash.x, d.crash.z, d.seed) - 0.5, d.crash.z);
-  plane.rotation.y = -d.crash.angle + 0.5; scene.add(plane);
+  plane.rotation.y = -d.crash.angle + 0.5; scene.add(plane); G.wreck = plane;
   for (const c of d.caves) { const s = textSprite('⛏️ Cave', { size: 30 }); s.position.set(c.x, terrainHeight(c.x, c.z, d.seed) + 10, c.z); scene.add(s); }
   for (const p of d.placed) addPlaced(p);
   for (const p of d.pickups) addPickup(p);
@@ -152,12 +153,22 @@ function onInit(d) {
   bindInput();
   UI.renderStats(G.me); UI.renderHotbar(G.me); UI.renderClock(G.clock);
   setupGhost();
+  G.spawnPoint = { x: L.x, z: L.z };
+  G.playIntro = () => {
+    UI.closePanel(); UI.hideOverlay();
+    G.cinematic = new Intro({ scene, camera, world, seed: G.seed, crash: G.crash, base: G.base, me: meModel, wreck: G.wreck,
+      onDone: () => { G.cinematic = null; store.set('introSeen', true); showWelcomeHelp(); } });
+  };
+  if (!store.get('introSeen', false)) G.playIntro(); else showWelcomeHelp();
+  UI.log(`Welcome to island ${d.code}! Press H any time for help.`, 'good');
+  requestAnimationFrame(frame);
+}
+
+function showWelcomeHelp() {
   if (!store.get('seenHelp', false)) {
     store.set('seenHelp', true);
     UI.overlay(`<h1>🏝️ You crashed!</h1><p>Your plane went down on a cursed island. The other passengers were turned to <b>stone</b>.<br>A <b>tidal wave</b> hits every 12 days. Survive <b>5 waves</b> to escape!</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
   }
-  UI.log(`Welcome to island ${d.code}! Press H any time for help.`, 'good');
-  requestAnimationFrame(frame);
 }
 
 function onResize() {
@@ -701,7 +712,7 @@ function frame() {
   requestAnimationFrame(frame);
   const tnow = performance.now(); const dt = Math.min(0.05, (tnow - lastFrame) / 1000); lastFrame = tnow;
   elapsed += dt;
-  updateLocal(dt);
+  if (!G.cinematic) updateLocal(dt);
   // send position
   const now = performance.now();
   if (now - lastSent > 66) {
@@ -711,11 +722,13 @@ function frame() {
     lastSent = now;
   }
   // my model
+  if (!G.cinematic) {
   meModel.position.set(L.x, L.y, L.z);
   meModel.rotation.set(G.meDown ? -Math.PI / 2 : 0, L.ry, 0);
   if (G.meDown) meModel.position.y += 0.4;
   meHeldItem = setHeld(meModel, G.me?.selected, meHeldItem);
   animateCharacter(meModel, dt, { moving: L.moving, speed: L.sprint ? 1.4 : 1, swing: L.swing, jump: !L.onGround, arms: G.me?.selected === 'fishing_rod' ? 'hold' : null });
+  }
   // remote players
   const k = Math.min(1, dt * 12);
   for (const p of G.players.values()) {
@@ -777,6 +790,7 @@ function frame() {
     }
   }
   world.update(dt, elapsed);
+  if (G.cinematic) { G.cinematic.update(dt); renderer.render(scene, camera); return; }
   // camera
   const cam = G.cam;
   const target = new THREE.Vector3(L.x, L.y + 2.2, L.z);

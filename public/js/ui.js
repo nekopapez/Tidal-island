@@ -183,8 +183,8 @@ export function refreshPanel() {
     body.querySelectorAll('button[data-w]').forEach(b => b.onclick = () => G.send('stash', { action: 'withdraw', item: b.dataset.w, amount: +b.dataset.n }));
   } else if (G.panel === 'help') {
     head.textContent = '❓ How to survive';
-    body.innerHTML = helpHtml();
-    commit();
+    body.innerHTML = '<button class="btn" id="replayIntro">🎬 Watch the intro movie again</button>' + helpHtml();
+    if (commit()) $('#replayIntro').onclick = () => G.playIntro();
   }
 }
 export function helpHtml() {
