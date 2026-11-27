@@ -1,0 +1,358 @@
+// The island: terrain, ocean, sky, trees and rocks, building blocks, the tidal wave, particles.
+import * as THREE from 'three';
+import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START } from '../shared.js';
+import { mat, part, BLOCK_MATS, box } from './models.js';
+
+export class World {
+  constructor(scene, seed) {
+    this.scene = scene;
+    this.seed = seed;
+    this.h = (x, z) => terrainHeight(x, z, seed);
+    this.buildLights();
+    this.buildTerrain();
+    this.buildOcean();
+    this.buildWave();
+    this.particles = new Particles(scene);
+    this.nodes = new Map();
+    this.nodeSets = {};
+    this.blocks = new Map();
+    this.blockMeshes = {};
+    this.blocksDirty = true;
+    this.shakes = new Map();
+    this.seaLevel = 0;
+  }
+
+  // ---------- sky + lights ----------
+  buildLights() {
+    const s = this.scene;
+    s.background = new THREE.Color('#87ceeb');
+    s.fog = new THREE.Fog('#87ceeb', 90, 320);
+    this.hemi = new THREE.HemisphereLight('#cfe9ff', '#5a7a3a', 0.9);
+    s.add(this.hemi);
+    this.sun = new THREE.DirectionalLight('#fff4d6', 1.6);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const c = this.sun.shadow.camera; c.left = -45; c.right = 45; c.top = 45; c.bottom = -45; c.near = 1; c.far = 200;
+    this.sun.shadow.bias = -0.0008;
+    s.add(this.sun); s.add(this.sun.target);
+    this.playerLight = new THREE.PointLight('#ffd9a0', 0, 14, 1.5);
+    s.add(this.playerLight);
+    // sun + moon discs
+    this.sunDisc = new THREE.Mesh(new THREE.CircleGeometry(12, 20), new THREE.MeshBasicMaterial({ color: '#fff3b0', fog: false }));
+    this.moonDisc = new THREE.Mesh(new THREE.CircleGeometry(8, 20), new THREE.MeshBasicMaterial({ color: '#e8eefc', fog: false }));
+    s.add(this.sunDisc, this.moonDisc);
+    // stars
+    const g = new THREE.BufferGeometry(); const pts = [];
+    for (let k = 0; k < 600; k++) { const v = new THREE.Vector3().randomDirection(); if (v.y < 0.05) v.y = -v.y + 0.05; v.multiplyScalar(400); pts.push(v.x, v.y, v.z); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    this.stars = new THREE.Points(g, new THREE.PointsMaterial({ color: '#fff', size: 1.6, sizeAttenuation: false, transparent: true, fog: false }));
+    s.add(this.stars);
+  }
+
+  updateSky(frac, focus, dt) {
+    // frac 0 = sunrise, 0.68 = dusk, 1 = next sunrise
+    const dayT = frac < NIGHT_START ? frac / NIGHT_START : -1;
+    let light; // 0..1 brightness
+    if (frac < 0.06) light = 0.35 + frac / 0.06 * 0.65;
+    else if (frac < NIGHT_START - 0.06) light = 1;
+    else if (frac < NIGHT_START + 0.04) light = 1 - (frac - (NIGHT_START - 0.06)) / 0.1 * 0.8;
+    else if (frac > 0.97) light = 0.2 + (frac - 0.97) / 0.03 * 0.15;
+    else light = 0.2;
+    const sunAng = dayT >= 0 ? dayT * Math.PI : Math.PI + (frac - NIGHT_START) / (1 - NIGHT_START) * Math.PI;
+    const dir = new THREE.Vector3(Math.cos(sunAng), Math.sin(sunAng) * 0.9 + 0.1, 0.35).normalize();
+    const night = dayT < 0;
+    this.sun.position.copy(focus).addScaledVector(night ? dir.clone().setY(Math.abs(dir.y)) : dir, 100);
+    this.sun.target.position.copy(focus);
+    this.sun.intensity = night ? 0.35 : 0.5 + 1.2 * light;
+    this.sun.color.set(night ? '#9fb4ff' : light < 0.8 ? '#ffb070' : '#fff4d6');
+    this.hemi.intensity = 0.35 + 0.65 * light;
+    const sky = new THREE.Color('#0b1430').lerp(new THREE.Color(light < 0.8 && !night ? '#ff9e6b' : '#87ceeb'), light);
+    if (light > 0.95) sky.set('#87ceeb');
+    this.scene.background.copy(sky); this.scene.fog.color.copy(sky);
+    this.stars.material.opacity = night ? 1 - light : 0;
+    this.sunDisc.visible = !night; this.moonDisc.visible = night;
+    const disc = night ? this.moonDisc : this.sunDisc;
+    disc.position.copy(focus).addScaledVector(night ? dir.clone().setY(Math.abs(dir.y)) : dir, 380);
+    disc.lookAt(focus);
+    this.playerLight.intensity = night ? 1.6 : 0;
+    this.playerLight.position.copy(focus).add(new THREE.Vector3(0, 3, 0));
+    this.isNight = night;
+  }
+
+  // ---------- terrain ----------
+  buildTerrain() {
+    const size = 320, seg = 200;
+    const g = new THREE.PlaneGeometry(size, size, seg, seg);
+    g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    const colors = [];
+    const c = new THREE.Color();
+    for (let k = 0; k < pos.count; k++) {
+      const x = pos.getX(k), z = pos.getZ(k);
+      const y = this.h(x, z);
+      pos.setY(k, y);
+      const n = Math.sin(x * 0.37) * Math.cos(z * 0.29) * 0.5 + 0.5;
+      if (y < -0.2) c.set('#d9c48b').lerp(new THREE.Color('#8fb9a8'), Math.min(1, -y / 5));
+      else if (isBeach(x, z, this.seed) || y < 0.9) c.set('#f0dc9c').lerp(new THREE.Color('#e3c98a'), n);
+      else c.set('#4f9a35').lerp(new THREE.Color('#2f7a2a'), n * 0.8);
+      colors.push(c.r, c.g, c.b);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    this.terrain = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    this.terrain.geometry.computeVertexNormals();
+    this.terrain.receiveShadow = true;
+    this.scene.add(this.terrain);
+    // deep sea floor beyond the terrain patch
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), mat('#4f8f9c'));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -7.2; this.scene.add(floor);
+  }
+
+  buildOcean() {
+    const g = new THREE.PlaneGeometry(1200, 1200, 150, 150);
+    g.rotateX(-Math.PI / 2);
+    this.oceanUniforms = { uTime: { value: 0 } };
+    const m = new THREE.MeshPhongMaterial({ color: '#1f8fd6', transparent: true, opacity: 0.82, shininess: 80, specular: '#bfe6ff', flatShading: true });
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = this.oceanUniforms.uTime;
+      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+        `#include <begin_vertex>
+         vec4 wp = modelMatrix * vec4(position, 1.0);
+         transformed.y += sin(wp.x * 0.15 + uTime * 1.3) * 0.18 + cos(wp.z * 0.12 + uTime * 1.1) * 0.18;`);
+    };
+    this.ocean = new THREE.Mesh(g, m);
+    this.ocean.receiveShadow = true;
+    this.scene.add(this.ocean);
+    // foam ring at the shoreline
+    const pts = [];
+    for (let k = 0; k <= 200; k++) { const a = k / 200 * Math.PI * 2; const R = coastRadius(a, this.seed); pts.push(new THREE.Vector3(Math.cos(a) * R, 0.06, Math.sin(a) * R)); }
+    this.foam = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7 }));
+    this.scene.add(this.foam);
+  }
+
+  // ---------- the tidal wave ----------
+  buildWave() {
+    const g = new THREE.Group();
+    const water = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1, 40, 4, 1), new THREE.MeshPhongMaterial({ color: '#1667b8', transparent: true, opacity: 0.85, flatShading: true, shininess: 60 }));
+    const foam = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: '#f2fbff' }));
+    const front = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial({ color: '#3a9be0', transparent: true, opacity: 0.7 }));
+    g.add(water, foam, front);
+    g.visible = false;
+    this.waveMesh = g; this.waveParts = { water, foam, front };
+    this.scene.add(g);
+  }
+  updateWave(w, dt, t) {
+    const g = this.waveMesh;
+    if (!w) { g.visible = false; this.waveS = null; return; }
+    if (this.waveS == null || Math.abs(this.waveS - w.s) > 8) this.waveS = w.s;
+    const speed = (w.s1 - w.s0) / 28;
+    this.waveS += speed * dt;
+    this.waveS += (w.s - this.waveS) * Math.min(1, dt * 3);
+    g.visible = true;
+    const H = w.height * CELL + 7;   // towering front
+    const F = w.height * CELL + 3.5; // flood water behind it
+    const width = 420;
+    const { water, foam, front } = this.waveParts;
+    water.scale.set(width, F + 3, 30); water.position.set(0, (F + 3) / 2 - 3, -17);
+    front.scale.set(width, H + 3, 5); front.position.set(0, (H + 3) / 2 - 3, 0);
+    foam.scale.set(width, 1.4, 6.5); foam.position.set(0, H + Math.sin(t * 6) * 0.25, 1.2);
+    g.position.set(w.vx * this.waveS, 0, w.vz * this.waveS);
+    g.rotation.y = Math.atan2(w.vx, w.vz);
+    // spray particles along the front
+    if (Math.random() < 0.8) {
+      const side = (Math.random() - 0.5) * 120;
+      const px = g.position.x + Math.cos(g.rotation.y) * side, pz = g.position.z - Math.sin(g.rotation.y) * side;
+      this.particles.burst(px, H, pz, '#ffffff', 4, 5, 0.6);
+    }
+  }
+
+  // ---------- resource nodes (instanced) ----------
+  nodeParts(type) {
+    const P = (geo, color, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => ({
+      geo, mat: typeof color === 'string' ? mat(color, { flatShading: true }) : color,
+      local: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)),
+    });
+    const trunk = '#7a5230';
+    switch (type) {
+      case 'small_tree': return [P(box(0.55, 3, 0.55), trunk, 0, 1.5, 0), P(box(2.4, 2.0, 2.4), '#3fa34d', 0, 3.6, 0), P(box(1.4, 1.0, 1.4), '#4cba5a', 0, 5.0, 0)];
+      case 'big_tree': return [P(box(1.1, 6.5, 1.1), '#6a4426', 0, 3.25, 0), P(box(4.8, 2.6, 4.8), '#2d7d3a', 0, 6.8, 0), P(box(3.4, 2.2, 3.4), '#36904a', 0, 8.9, 0), P(box(1.8, 1.4, 1.8), '#3fa34d', 0, 10.4, 0), P(box(1.6, 0.5, 0.5), '#6a4426', 0.9, 4.5, 0, 0, 0, 0.5)];
+      case 'palm': {
+        const parts = [P(box(0.5, 2.2, 0.5), '#9b7447', 0, 1.1, 0, 0, 0, 0.08), P(box(0.45, 2.2, 0.45), '#a77f50', 0.25, 3.2, 0, 0, 0, 0.16), P(box(0.4, 2, 0.4), '#9b7447', 0.6, 5.2, 0, 0, 0, 0.22)];
+        for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; parts.push(P(box(3.2, 0.12, 0.9), '#4caf50', 0.9 + Math.cos(a) * 1.5, 6.2, Math.sin(a) * 1.5, 0, -a, -0.35)); }
+        parts.push(P(box(0.45, 0.45, 0.45), '#6b4a2a', 0.8, 5.8, 0.35), P(box(0.45, 0.45, 0.45), '#6b4a2a', 1.1, 5.8, -0.3));
+        return parts;
+      }
+      case 'bush': return [P(box(1.6, 1.1, 1.6), '#3c8f3c', 0, 0.55, 0), P(box(1.1, 0.6, 1.1), '#48a548', 0, 1.25, 0), P(box(0.25, 0.25, 0.25), '#3b5bdb', 0.55, 1.0, 0.7), P(box(0.25, 0.25, 0.25), '#4263eb', -0.6, 0.8, 0.6), P(box(0.25, 0.25, 0.25), '#3b5bdb', 0.2, 1.5, -0.4), P(box(0.25, 0.25, 0.25), '#5c7cfa', -0.3, 1.2, -0.7)];
+      case 'rock': return [P(box(0.8, 0.5, 0.7), '#8d8d88', 0, 0.2, 0, 0, 0.4), P(box(0.5, 0.4, 0.5), '#9e9e98', 0.6, 0.15, 0.3, 0, 1), P(box(0.45, 0.35, 0.4), '#7c7c77', -0.5, 0.12, -0.3)];
+      case 'boulder': return [P(new THREE.IcosahedronGeometry(1.5, 0), '#8a8a85', 0, 1.0, 0, 0, 0, 0, 1, 0.85, 1), P(new THREE.IcosahedronGeometry(0.8, 0), '#9a9a94', 1.0, 0.5, 0.6)];
+      case 'coal_ore': return [P(new THREE.IcosahedronGeometry(1.1, 0), '#555350', 0, 0.8, 0), P(box(0.35, 0.35, 0.35), '#111', 0.6, 1.0, 0.6), P(box(0.3, 0.3, 0.3), '#151515', -0.5, 1.3, 0.5), P(box(0.3, 0.3, 0.3), '#111', 0.1, 1.6, -0.6)];
+      case 'iron_ore': return [P(new THREE.IcosahedronGeometry(1.2, 0), '#6c6a66', 0, 0.85, 0), P(box(0.35, 0.35, 0.35), '#e0a77a', 0.65, 1.0, 0.55), P(box(0.3, 0.3, 0.3), '#d89060', -0.55, 1.4, 0.5), P(box(0.3, 0.3, 0.3), '#e8b48a', 0.1, 1.7, -0.6)];
+    }
+    return [];
+  }
+  setNodes(list) {
+    const byType = {};
+    for (const n of list) (byType[n.type] ||= []).push(n);
+    for (const type in byType) {
+      const parts = this.nodeParts(type);
+      const arr = byType[type];
+      const meshes = parts.map(p => {
+        const im = new THREE.InstancedMesh(p.geo, p.mat, arr.length);
+        im.castShadow = true; im.receiveShadow = true;
+        this.scene.add(im);
+        return im;
+      });
+      const set = { type, parts, meshes, list: arr };
+      this.nodeSets[type] = set;
+      arr.forEach((n, idx) => {
+        n.idx = idx; n.set = set;
+        const r = hashRand(n.x * 13.1 + n.z * 7.7);
+        n.base = new THREE.Matrix4().compose(new THREE.Vector3(n.x, this.h(n.x, n.z) - 0.05, n.z),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r * 6.28, 0)), new THREE.Vector3().setScalar(0.85 + r * 0.3));
+        this.nodes.set(n.id, n);
+        this.writeNode(n);
+      });
+      meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); });
+    }
+  }
+  writeNode(n, extra = null) {
+    const set = n.set; const m4 = new THREE.Matrix4();
+    const base = extra ? n.base.clone().multiply(extra) : n.base;
+    set.parts.forEach((p, k) => {
+      if (!n.alive) m4.makeScale(0, 0, 0); else m4.multiplyMatrices(base, p.local);
+      set.meshes[k].setMatrixAt(n.idx, m4);
+      set.meshes[k].instanceMatrix.needsUpdate = true;
+    });
+  }
+  setNodeAlive(id, alive, shake) {
+    const n = this.nodes.get(id);
+    if (!n) return;
+    if (n.alive !== alive) {
+      n.alive = alive; this.writeNode(n);
+      if (!alive) this.particles.burst(n.x, this.h(n.x, n.z) + 1.5, n.z, n.type.includes('ore') || n.type.includes('rock') || n.type === 'boulder' ? '#8d8d88' : '#3fa34d', 14, 5);
+    }
+    if (shake) this.shakes.set(id, 0.35);
+  }
+  updateShakes(dt) {
+    for (const [id, t] of this.shakes) {
+      const n = this.nodes.get(id);
+      const left = t - dt;
+      if (!n || left <= 0) { this.shakes.delete(id); if (n) this.writeNode(n); continue; }
+      this.shakes.set(id, left);
+      this.writeNode(n, new THREE.Matrix4().makeRotationZ(Math.sin(left * 50) * 0.06));
+    }
+  }
+
+  // ---------- building blocks (instanced) ----------
+  setBlock(b) { this.blocks.set(cellKey(b.i, b.j, b.l), b); this.blocksDirty = true; }
+  removeBlock(key) { this.blocks.delete(key); this.blocksDirty = true; }
+  blockY(b) { return cellBase(b.i, b.j, this.seed) + b.l * CELL; }
+  rebuildBlocks() {
+    if (!this.blocksDirty) return;
+    this.blocksDirty = false;
+    const groups = {};
+    for (const [key, b] of this.blocks) (groups[b.type] ||= []).push([key, b]);
+    const m4 = new THREE.Matrix4(); const col = new THREE.Color();
+    const maxHp = { wood_block: 100, stone_block: 250, iron_block: 500 };
+    for (const type of ['wood_block', 'stone_block', 'iron_block', 'bedrock']) {
+      const arr = groups[type] || [];
+      let im = this.blockMeshes[type];
+      if (!im || im.instanceMatrix.count < arr.length) {
+        if (im) { this.scene.remove(im); im.dispose(); }
+        im = new THREE.InstancedMesh(box(CELL, CELL, CELL), BLOCK_MATS[type], Math.max(64, arr.length * 2));
+        im.castShadow = true; im.receiveShadow = true; im.userData.blockType = type;
+        im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.instanceMatrix.count * 3).fill(1), 3);
+        this.blockMeshes[type] = im; this.scene.add(im);
+      }
+      im.userData.keys = [];
+      arr.forEach(([key, b], k) => {
+        m4.makeTranslation(cellCenter(b.i), this.blockY(b) + CELL / 2, cellCenter(b.j));
+        im.setMatrixAt(k, m4);
+        const frac = maxHp[type] ? Math.max(0, b.hp / maxHp[type]) : 1;
+        col.setRGB(1, 1, 1).lerp(new THREE.Color('#6b4a3a'), (1 - frac) * 0.7);
+        im.setColorAt(k, col);
+        im.userData.keys[k] = key;
+      });
+      im.count = arr.length;
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.computeBoundingBox?.();
+    }
+  }
+  blockMeshList() { return Object.values(this.blockMeshes); }
+
+  // Top surface you can stand on at (x,z) for something whose feet are at y
+  standHeight(x, z, feetY) {
+    let top = Math.max(this.h(x, z), -1.0);
+    const i = toCell(x), j = toCell(z);
+    for (let l = 0; l < 10; l++) {
+      const b = this.blocks.get(cellKey(i, j, l));
+      if (!b) continue;
+      const y0 = this.blockY(b), y1 = y0 + CELL;
+      if (y1 <= feetY + 0.6) top = Math.max(top, y1);
+    }
+    return top;
+  }
+  // Does a body (radius r, feet y, height hgt) at (x,z) hit a block?
+  collides(x, z, feetY, r = 0.35, hgt = 1.7) {
+    const i0 = toCell(x - r), i1 = toCell(x + r), j0 = toCell(z - r), j1 = toCell(z + r);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      for (let l = 0; l < 10; l++) {
+        const b = this.blocks.get(cellKey(i, j, l));
+        if (!b) continue;
+        const y0 = this.blockY(b), y1 = y0 + CELL;
+        if (y1 > feetY + 0.6 && y0 < feetY + hgt) return true;
+      }
+    }
+    return false;
+  }
+
+  update(dt, t) {
+    this.oceanUniforms.uTime.value = t;
+    this.ocean.position.y += (this.seaLevel - this.ocean.position.y) * Math.min(1, dt * 0.5);
+    this.foam.position.y = this.ocean.position.y;
+    this.foam.material.opacity = 0.5 + Math.sin(t * 2) * 0.2;
+    this.updateShakes(dt);
+    this.rebuildBlocks();
+    this.particles.update(dt);
+  }
+}
+
+function hashRand(v) { const s = Math.sin(v) * 43758.5453; return s - Math.floor(s); }
+
+// Simple cube particles (no blood, just poofs, chips, sparkles and spray)
+class Particles {
+  constructor(scene) {
+    this.scene = scene;
+    this.max = 500;
+    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), new THREE.MeshBasicMaterial({ color: '#fff' }), this.max);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.max * 3), 3);
+    this.mesh.frustumCulled = false;
+    this.items = [];
+    scene.add(this.mesh);
+    this.m4 = new THREE.Matrix4(); this.c = new THREE.Color();
+  }
+  burst(x, y, z, color, n = 10, speed = 4, life = 0.8, up = 1) {
+    for (let k = 0; k < n && this.items.length < this.max; k++) {
+      this.items.push({ x, y, z, vx: (Math.random() - 0.5) * speed, vy: (Math.random() * 0.8 + 0.4) * speed * up, vz: (Math.random() - 0.5) * speed,
+        life: life * (0.6 + Math.random() * 0.6), t: 0, color: new THREE.Color(color), s: 0.6 + Math.random() * 0.9 });
+    }
+  }
+  update(dt) {
+    let k = 0;
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const p = this.items[i]; p.t += dt;
+      if (p.t > p.life) { this.items.splice(i, 1); continue; }
+      p.vy -= 12 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    }
+    for (const p of this.items) {
+      const s = p.s * (1 - p.t / p.life);
+      this.m4.makeScale(s, s, s).setPosition(p.x, p.y, p.z);
+      this.mesh.setMatrixAt(k, this.m4); this.mesh.setColorAt(k, p.color); k++;
+    }
+    this.mesh.count = k;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor.needsUpdate = true;
+  }
+}

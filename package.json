@@ -1,0 +1,25 @@
+{
+  "name": "tidal-island",
+  "version": "1.0.0",
+  "description": "Tidal Island - multiplayer island survival game",
+  "main": "server/index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node server/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}

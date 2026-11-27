@@ -1,0 +1,777 @@
+import * as THREE from 'three';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight } from '../shared.js';
+import { World } from './world.js';
+import {
+  makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
+  makeStashChest, makePlaneWreck, textSprite, emojiSprite, mat, BLOCK_MATS, box,
+} from './models.js';
+import * as UI from './ui.js';
+
+const $ = (s) => document.querySelector(s);
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window && navigator.maxTouchPoints > 0;
+
+// ============================================================ LOBBY
+const PALETTE = {
+  skin: ['#ffdbac', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#5c3a1e'],
+  hair: ['#5a3a1a', '#2b1b0e', '#0f0f0f', '#d9b26f', '#b5552b', '#e8e8e8', '#4263eb', '#e64980', '#2f9e44'],
+  shirt: ['#7a5a3a', '#c92a2a', '#1971c2', '#2f9e44', '#f08c00', '#7048e8', '#212529', '#f8f9fa', '#e64980', '#15aabf', '#ffd43b', '#5c4630'],
+  pants: ['#5c4630', '#343a40', '#1864ab', '#2b8a3e', '#862e9c', '#c92a2a', '#495057', '#e8e8e8', '#7a5a3a'],
+  hairStyle: ['short', 'long', 'spiky', 'cap', 'bun', 'bald'],
+  face: ['smile', 'grin', 'cool', 'surprised'],
+};
+const CRASH_LOOK = { skin: '#e0ac69', hair: '#5a3a1a', hairStyle: 'short', shirt: '#7a5a3a', pants: '#5c4630', face: 'smile' };
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('ti_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('ti_' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+let look = { ...CRASH_LOOK, ...store.get('look', {}) };
+let playerKey = store.get('key', null);
+if (!playerKey) { playerKey = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('key', playerKey); }
+
+function setupLobby() {
+  $('#name').value = store.get('name', '');
+  $('#room').value = new URLSearchParams(location.search).get('island') || store.get('room', 'MAIN');
+  $('#speed').innerHTML = Object.entries(SPEEDS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+  $('#speed').value = store.get('speed', 'normal');
+  const renderPickers = () => {
+    document.querySelectorAll('.picker').forEach(p => {
+      const k = p.dataset.k;
+      p.querySelectorAll('.sw,.opt').forEach(e => e.remove());
+      for (const v of PALETTE[k]) {
+        const b = document.createElement('button');
+        if (p.classList.contains('opts')) { b.className = 'opt' + (look[k] === v ? ' on' : ''); b.textContent = v; }
+        else { b.className = 'sw' + (look[k] === v ? ' on' : ''); b.style.background = v; }
+        b.onclick = () => { look[k] = v; store.set('look', look); renderPickers(); rebuildPreview(); };
+        p.appendChild(b);
+      }
+    });
+  };
+  renderPickers();
+  $('#resetLook').onclick = () => { look = { ...CRASH_LOOK }; store.set('look', look); renderPickers(); rebuildPreview(); };
+  // 3D preview
+  const pv = $('#preview');
+  const pr = new THREE.WebGLRenderer({ canvas: pv, antialias: true, alpha: true });
+  pr.setPixelRatio(Math.min(2, devicePixelRatio));
+  const ps = new THREE.Scene();
+  ps.add(new THREE.HemisphereLight('#fff', '#886', 1.4));
+  const dl = new THREE.DirectionalLight('#fff', 1.4); dl.position.set(3, 5, 4); ps.add(dl);
+  const pc = new THREE.PerspectiveCamera(35, pv.width / pv.height, 0.1, 50); pc.position.set(0, 1.4, 6.2); pc.lookAt(0, 1.05, 0);
+  let model = null;
+  function rebuildPreview() { if (model) ps.remove(model); model = makeCharacter(look); ps.add(model); }
+  rebuildPreview();
+  let pt = 0;
+  const loop = () => {
+    if ($('#lobby').hidden) return;
+    pt += 0.016; model.rotation.y = Math.sin(pt * 0.8) * 0.7;
+    animateCharacter(model, 0.016, { moving: false });
+    pr.render(ps, pc); requestAnimationFrame(loop);
+  };
+  loop();
+  const loadRooms = () => fetch('/api/rooms').then(r => r.json()).then(d => {
+    const el = $('#roomList');
+    el.innerHTML = d.rooms.length ? d.rooms.map(r => `<div class="room"><span>🏝️ <b>${UI.esc(r.code)}</b> · ${r.players} player${r.players > 1 ? 's' : ''} · Day ${r.day} · 🌊 ${r.survived}/5</span><button data-c="${UI.esc(r.code)}">Join</button></div>`).join('')
+      : '<p class="hint">No islands online yet. Be the first!</p>';
+    el.querySelectorAll('button').forEach(b => b.onclick = () => { $('#room').value = b.dataset.c; play(); });
+  }).catch(() => {});
+  loadRooms(); const rt = setInterval(() => { if ($('#lobby').hidden) clearInterval(rt); else loadRooms(); }, 5000);
+  $('#play').onclick = play;
+  $('#name').onkeydown = $('#room').onkeydown = (e) => { if (e.key === 'Enter') play(); };
+}
+
+function play() {
+  const name = $('#name').value.trim() || 'Survivor' + Math.floor(Math.random() * 100);
+  const room = ($('#room').value.trim() || 'MAIN').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MAIN';
+  store.set('name', name); store.set('room', room); store.set('speed', $('#speed').value);
+  $('#play').disabled = true; $('#play').textContent = 'Flying to the island... ✈️';
+  startGame({ name, room, speed: $('#speed').value });
+}
+
+// ============================================================ GAME
+const G = {
+  touch: isTouch, players: new Map(), monsters: new Map(), npcs: new Map(), placed: new Map(), pickups: new Map(), chests: new Map(),
+  stash: {}, me: null, clock: null, panel: null, buildMode: false, buildType: 'wood_block', cam: { yaw: 0, pitch: 0.42, dist: 13 },
+};
+window.G = G; // handy for debugging
+
+let socket, renderer, scene, camera, world, lastFrame = performance.now();
+const keys = new Set();
+let L = null; // local player physics
+let lastSent = 0, lastSentPos = '';
+let meModel = null, meHeld = null, meHeldItem = null;
+const floaters = [];
+let shake = 0;
+
+function startGame(opts) {
+  socket = io({ transports: ['websocket', 'polling'] });
+  G.send = (ev, d) => socket.emit(ev, d);
+  socket.on('connect', () => {
+    if (G.joined) { location.reload(); return; } // server restarted: rejoin cleanly
+    socket.emit('join', { room: opts.room, name: opts.name, look, key: playerKey, speed: opts.speed }, (init) => { G.joined = true; onInit(init); });
+  });
+  socket.on('connect_error', () => { $('#play').textContent = '⏳ Waking up the server...'; });
+  socket.on('disconnect', () => { if (G.joined) UI.log('Connection lost... reconnecting', 'warn'); });
+}
+
+function onInit(d) {
+  $('#lobby').hidden = true; $('#game').hidden = false;
+  if (isTouch) { document.body.classList.add('touch'); $('#touch').hidden = false; $('#crosshair').style.display = 'block'; }
+  Object.assign(G, { you: d.you, seed: d.seed, base: d.base, crash: d.crash, caves: d.caves, stash: d.stash, me: d.me, clock: d.clock, code: d.code });
+  $('#roomTag').textContent = `Island: ${d.code} · ${SPEEDS[d.speed]?.label || ''}`;
+  history.replaceState(null, '', '?island=' + d.code);
+  // three.js
+  renderer = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: !isTouch });
+  renderer.setPixelRatio(Math.min(isTouch ? 1.5 : 2, devicePixelRatio));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
+  onResize(); addEventListener('resize', onResize);
+  world = new World(scene, d.seed);
+  G.world = world;
+  world.setNodes(d.nodes);
+  for (const b of d.blocks) world.setBlock(b);
+  // camp
+  const stash = makeStashChest(); stash.position.set(d.base.x, terrainHeight(d.base.x, d.base.z, d.seed), d.base.z);
+  stash.rotation.y = Math.atan2(-d.base.x, -d.base.z); scene.add(stash);
+  const plane = makePlaneWreck(); plane.position.set(d.crash.x, terrainHeight(d.crash.x, d.crash.z, d.seed) - 0.5, d.crash.z);
+  plane.rotation.y = -d.crash.angle + 0.5; scene.add(plane);
+  for (const c of d.caves) { const s = textSprite('⛏️ Cave', { size: 30 }); s.position.set(c.x, terrainHeight(c.x, c.z, d.seed) + 10, c.z); scene.add(s); }
+  for (const p of d.placed) addPlaced(p);
+  for (const p of d.pickups) addPickup(p);
+  for (const c of d.chests) addChest(c);
+  for (const n of d.passengers) updateNpc(n.id, n);
+  for (const p of d.players) if (p.id !== d.you) addPlayer(p);
+  const meP = d.players.find(p => p.id === d.you);
+  L = { x: meP.x, y: meP.y, z: meP.z, vy: 0, ry: 0, onGround: true, swing: 0, moving: false, sprint: false };
+  G.L = L;
+  G.cam.yaw = Math.atan2(L.x - d.base.x, L.z - d.base.z) + Math.PI;
+  meModel = makeCharacter(look); scene.add(meModel);
+  meModel.add(nameTag(store.get('name', 'You'), '#ffe066'));
+  UI.initUI(G);
+  bindNetwork();
+  bindInput();
+  UI.renderStats(G.me); UI.renderHotbar(G.me); UI.renderClock(G.clock);
+  setupGhost();
+  if (!store.get('seenHelp', false)) {
+    store.set('seenHelp', true);
+    UI.overlay(`<h1>🏝️ You crashed!</h1><p>Your plane went down on a cursed island. The other passengers were turned to <b>stone</b>.<br>A <b>tidal wave</b> hits every 12 days. Survive <b>5 waves</b> to escape!</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
+  }
+  UI.log(`Welcome to island ${d.code}! Press H any time for help.`, 'good');
+  requestAnimationFrame(frame);
+}
+
+function onResize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+}
+
+// ------------------------------------------------------------ entities
+function nameTag(text, color = '#fff') { const s = textSprite(text, { size: 30, color, bg: 'rgba(0,0,0,0.35)', scale: 0.014 }); s.position.y = 3.6; return s; }
+function hpBar(w = 1.6) {
+  const g = new THREE.Group();
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.2), new THREE.MeshBasicMaterial({ color: '#222', depthTest: false }));
+  const fg = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.2), new THREE.MeshBasicMaterial({ color: '#e03131', depthTest: false }));
+  fg.position.z = 0.001; g.add(bg, fg); g.renderOrder = 11; bg.renderOrder = 11; fg.renderOrder = 12;
+  g.userData = { fg, w };
+  g.set = (f) => { f = Math.max(0, Math.min(1, f)); fg.scale.x = Math.max(0.001, f); fg.position.x = -(1 - f) * w / 2; fg.material.color.set(f > 0.5 ? '#40c057' : f > 0.25 ? '#fab005' : '#e03131'); };
+  return g;
+}
+function setHeld(model, item, cur) {
+  const hand = model.userData.parts.hand;
+  if (cur === item) return item;
+  hand.clear();
+  if (item) hand.add(makeHeld(item));
+  return item;
+}
+function addPlayer(p) {
+  const m = makeCharacter(p.look);
+  m.add(nameTag(p.name));
+  scene.add(m);
+  G.players.set(p.id, { id: p.id, name: p.name, look: p.look, model: m, x: p.x, y: p.y, z: p.z, ry: p.ry, tx: p.x, ty: p.y, tz: p.z, tr: p.ry, anim: 0, held: null });
+}
+function removePlayer(id) { const p = G.players.get(id); if (p) { scene.remove(p.model); G.players.delete(id); } }
+
+function npcLook(id) {
+  const r = (k) => { const s = Math.sin((parseInt(id.slice(1)) + 1) * 97.13 + k * 13.7) * 10000; return s - Math.floor(s); };
+  const pick = (arr, k) => arr[Math.floor(r(k) * arr.length)];
+  return { skin: pick(PALETTE.skin, 1), hair: pick(PALETTE.hair.slice(0, 6), 2), hairStyle: pick(['short', 'long', 'bun', 'cap', 'bald'], 3), shirt: pick(PALETTE.shirt, 4), pants: pick(PALETTE.pants, 5), face: pick(PALETTE.face, 6) };
+}
+function updateNpc(id, d) {
+  let n = G.npcs.get(id);
+  if (!n) { n = { id, x: d.x, z: d.z, ry: d.ry, tx: d.x, tz: d.z, tr: d.ry }; G.npcs.set(id, n); }
+  n.tx = d.x; n.tz = d.z; n.tr = d.ry; n.hp = d.hp; n.busy = d.busy; n.carrying = d.carrying;
+  const key = d.state + ':' + d.role;
+  if (n.key !== key) {
+    if (n.model) { scene.remove(n.model); world.particles.burst(n.x, terrainHeight(n.x, n.z, G.seed) + 1.5, n.z, '#ffe066', 20, 5); }
+    n.state = d.state; n.role = d.role; n.key = key;
+    n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
+    if (d.state === 'stone') n.model.userData.parts.armR.rotation.x = -0.8;
+    else { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag(d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker', d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
+    n.model.position.set(n.x, terrainHeight(n.x, n.z, G.seed), n.z);
+    n.model.rotation.y = n.ry;
+    scene.add(n.model);
+  }
+}
+
+function addMonster(id, type, boss) {
+  const model = makeMonster(type, boss);
+  const bar = hpBar(type === 'dragon' || boss ? 3 : 1.6);
+  bar.position.y = type === 'dragon' ? 4.5 : type === 'serpent' ? (boss ? 8 : 5) : type === 'crab' ? 1.8 : 3.1;
+  bar.visible = false;
+  model.add(bar);
+  if (boss) { const t = textSprite('👑 Sea Serpent King', { size: 30, color: '#ffd43b' }); t.position.y = bar.position.y + 0.8; model.add(t); }
+  scene.add(model);
+  const m = { id, type, model, bar, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, tr: 0, ry: 0, new: true, boss };
+  G.monsters.set(id, m);
+  return m;
+}
+
+function addPlaced(p) {
+  const old = G.placed.get(p.id); if (old) scene.remove(old.model);
+  const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : makeCrate();
+  model.position.set(p.x, p.y, p.z);
+  if (p.type !== 'crate') {
+    const light = new THREE.PointLight(p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', 0, p.type === 'campfire' ? 18 : 12, 1.4);
+    light.position.y = p.type === 'campfire' ? 1.2 : 2.2; model.add(light); model.userData.light = light;
+  }
+  model.traverse(o => { o.userData.placedId = p.id; });
+  scene.add(model);
+  G.placed.set(p.id, { data: p, model });
+}
+function addPickup(p) {
+  const old = G.pickups.get(p.id);
+  if (old) { old.data = p; old.label.visible = p.amount > 1; return; }
+  const g = new THREE.Group();
+  const s = emojiSprite(ITEMS[p.item]?.icon || '❓', ITEMS[p.item]?.kind === 'heavy' ? 1.0 : 0.8); s.position.y = 0.6; g.add(s);
+  const label = textSprite(`${p.amount}`, { size: 22, scale: 0.012 }); label.position.set(0.45, 1.0, 0); label.visible = p.amount > 1; g.add(label);
+  g.position.set(p.x, p.y, p.z); scene.add(g);
+  G.pickups.set(p.id, { data: p, model: g, label, t: Math.random() * 6 });
+}
+function addChest(c) {
+  const m = makeChest(c.washed);
+  m.position.set(c.x, terrainHeight(c.x, c.z, G.seed), c.z);
+  m.rotation.y = Math.random() * 6;
+  scene.add(m);
+  G.chests.set(c.id, { data: c, model: m });
+}
+
+function floatText(text, x, y, z, color = '#fff') {
+  const s = textSprite(text, { size: 34, color, bg: null, scale: 0.02 });
+  s.position.set(x + (Math.random() - 0.5), y, z + (Math.random() - 0.5)); scene.add(s);
+  floaters.push({ s, t: 0 });
+}
+
+// ------------------------------------------------------------ network
+function bindNetwork() {
+  socket.on('snap', onSnap);
+  socket.on('me', (d) => { G.me = d; UI.renderStats(d); UI.renderHotbar(d); if (G.panel) UI.refreshPanel(); if (G.buildMode) UI.renderBuildBar(); });
+  socket.on('stash', (s) => { G.stash = s; if (G.panel) UI.refreshPanel(); if (G.buildMode) UI.renderBuildBar(); });
+  socket.on('msg', (m) => { UI.log(m.text, m.kind); if (m.kind === 'danger' && m.text.includes('TIDAL')) UI.bigMsg(m.text.includes('IS HERE') ? '🌊 TIDAL WAVE! 🌊' : '🌊 Wave tomorrow!', 3500, '#a5d8ff'); });
+  socket.on('chat', (c) => {
+    UI.log(`${c.name}: ${c.text}`, 'chat');
+    const p = c.id === G.you ? { model: meModel } : G.players.get(c.id);
+    if (p) { const s = textSprite(c.text, { size: 26, bg: 'rgba(255,255,255,0.9)', color: '#222' }); s.position.y = 4.4; p.model.add(s); setTimeout(() => p.model.remove(s), 5000); }
+  });
+  socket.on('gain', (lines) => UI.gain(lines));
+  socket.on('node', (n) => world.setNodeAlive(n.id, n.alive, n.shake));
+  socket.on('block', (b) => {
+    if (b.removed) {
+      const old = world.blocks.get(b.key);
+      world.removeBlock(b.key);
+      if (b.cause && b.cause !== 'fall' && b.x != null) {
+        const color = { wood_block: '#a0703c', stone_block: '#9a9a96', iron_block: '#c9d1d9' }[b.type] || '#888';
+        world.particles.burst(b.x, b.y, b.z, color, 26, 7, 1.0);
+        if (dist(b.x, b.z) < 40) shake = Math.max(shake, 0.25);
+      }
+      void old;
+    } else {
+      world.setBlock(b);
+      if (b.hit) world.particles.burst(cellCenter(b.i), world.blockY(b) + 1.5, cellCenter(b.j), G.clock?.wave ? '#a5d8ff' : '#ddd', G.clock?.wave ? 18 : 5, G.clock?.wave ? 6 : 3, 0.6);
+    }
+  });
+  socket.on('placed', (p) => { if (p.removed) { const o = G.placed.get(p.id); if (o) { scene.remove(o.model); G.placed.delete(p.id); } } else addPlaced(p); });
+  socket.on('pickup', (p) => { if (p.removed) { const o = G.pickups.get(p.id); if (o) { scene.remove(o.model); G.pickups.delete(p.id); } } else addPickup(p); });
+  socket.on('chest', (c) => { if (c.removed) { const o = G.chests.get(c.id); if (o) { scene.remove(o.model); G.chests.delete(c.id); } } else addChest(c); });
+  socket.on('fx', (f) => {
+    const P = world.particles;
+    if (f.type === 'chip') P.burst(f.x, f.y, f.z, /tree|palm|bush/.test(f.node) ? '#8b5a2b' : '#777', 6, 4, 0.5);
+    else if (f.type === 'hit') { P.burst(f.x, f.y, f.z, '#ffffff', 8, 4, 0.4); floatText(`-${f.dmg}`, f.x, f.y + 1, f.z, '#ffd43b'); }
+    else if (f.type === 'poof') P.burst(f.x, f.y, f.z, '#e9ecef', f.big ? 60 : 24, f.big ? 9 : 5, 1.1);
+    else if (f.type === 'sparkle') P.burst(f.x, f.y, f.z, '#ffe066', f.big ? 40 : 18, 4, 1.2, 1.4);
+    else if (f.type === 'splash') P.burst(f.x, f.y + 0.5, f.z, '#74c0fc', 18, 4, 0.8, 1.3);
+  });
+  socket.on('player_join', (p) => { if (p.id !== G.you && !G.players.has(p.id)) addPlayer(p); });
+  socket.on('player_leave', (p) => removePlayer(p.id));
+  socket.on('player_look', (p) => {
+    const o = G.players.get(p.id); if (!o) return;
+    scene.remove(o.model); o.look = p.look; o.model = makeCharacter(p.look); o.model.add(nameTag(o.name)); o.held = null; scene.add(o.model);
+  });
+  socket.on('hurt', (h) => { const v = $('#vignette'); v.classList.add('hit'); setTimeout(() => v.classList.remove('hit'), 180); shake = Math.max(shake, 0.15); });
+  socket.on('down', (d) => { UI.bigMsg('💫 You ' + d.why.replace(/^was /, 'were ') + '!', 4500, '#ffd8a8'); });
+  socket.on('teleport', (p) => { L.x = p.x; L.y = p.y; L.z = p.z; L.vy = 0; UI.bigMsg('🏕️ You woke up at camp', 2000); });
+  socket.on('bite', () => { UI.bigMsg('❗ BITE! CLICK! ❗', 1500, '#ffd43b'); const f = facing(); world.particles.burst(L.x + f.x * 4, 0.3, L.z + f.z * 4, '#a5d8ff', 20, 4, 0.8, 1.5); });
+  socket.on('wave_result', (r) => r.ok ? UI.bigMsg(`🎉 WAVE ${r.n} SURVIVED! 🎉`, 4000, '#8ce99a') : UI.bigMsg('😵 Swept away! Build stronger!', 4000, '#ffa8a8'));
+  socket.on('victory', (v) => {
+    UI.overlay(`<h1>🏆 YOU ESCAPED! 🚤</h1><p>You survived <b>${v.waves} tidal waves</b> and escaped the island on day <b>${v.day}</b>!</p>
+      <p>🗿 Passengers saved: <b>${v.revived}</b> · 🧱 Walls built: <b>${v.blocks}</b> · 🛡️ Waves you sheltered from: <b>${v.survived}</b></p><p>VICTORY! Thanks for playing Tidal Island!</p>`,
+      [{ label: '🏝️ Keep exploring the island' }, { label: '🏠 Main menu', fn: () => { location.href = '/'; } }]);
+  });
+}
+
+function onSnap(s) {
+  G.clock = s.c;
+  const seen = new Set();
+  for (const a of s.p) {
+    const [id, x, y, z, ry, anim, hp, sel, down, cooking, fishing] = a;
+    if (id === G.you) { G.meDown = !!down; G.meSel = sel; continue; }
+    let p = G.players.get(id);
+    if (!p) continue;
+    Object.assign(p, { tx: x, ty: y, tz: z, tr: ry, anim, hp, sel, down: !!down, cooking, fishing });
+  }
+  for (const a of s.m) {
+    const [id, type, x, y, z, ry, hp, maxHp, atk, boss] = a;
+    seen.add(id);
+    let m = G.monsters.get(id) || addMonster(id, type, !!boss);
+    if (m.new) { m.x = x; m.y = y; m.z = z; m.new = false; }
+    Object.assign(m, { tx: x, ty: y, tz: z, tr: ry, hp, maxHp, atk });
+  }
+  for (const [id, m] of G.monsters) if (!seen.has(id)) { scene.remove(m.model); G.monsters.delete(id); }
+  for (const a of s.n) {
+    const [id, x, z, ry, state, role, hp, carrying, busy] = a;
+    updateNpc(id, { x, z, ry, state, role, hp, carrying, busy });
+  }
+  UI.renderClock(s.c);
+  world.seaLevel = s.c.dir && !s.c.wave ? -1.8 : 0;
+}
+
+// ------------------------------------------------------------ input
+const mouse = { x: 0, y: 0, rdown: false, rx: 0, ry: 0, moved: 0, ldown: false };
+function bindInput() {
+  const cv = $('#c');
+  addEventListener('keydown', (e) => {
+    if (document.activeElement === $('#chatIn')) {
+      if (e.key === 'Enter') { const t = $('#chatIn').value.trim(); if (t) G.send('chat', { text: t }); $('#chatIn').value = ''; $('#chatBox').hidden = true; $('#chatIn').blur(); }
+      if (e.key === 'Escape') { $('#chatBox').hidden = true; $('#chatIn').blur(); }
+      return;
+    }
+    if (document.activeElement?.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    keys.add(k);
+    if (k === 'enter') { $('#chatBox').hidden = false; setTimeout(() => $('#chatIn').focus(), 10); e.preventDefault(); }
+    else if (k === 'e') interact('primary');
+    else if (k === 'r') interact('alt');
+    else if (k === 'c') UI.togglePanel('craft');
+    else if (k === 'i' || k === 'tab') { UI.togglePanel('bag'); e.preventDefault(); }
+    else if (k === 'h') UI.togglePanel('help');
+    else if (k === 'b') G.toggleBuild();
+    else if (k === 'x' && G.buildMode) demolish();
+    else if (k === 'escape') { if (G.buildMode) G.toggleBuild(); UI.closePanel(); UI.hideOverlay(); }
+    else if (k === 'f') useSelected();
+    else if (/^[1-9]$/.test(k)) {
+      const n = +k - 1;
+      if (G.buildMode) { const b = Object.keys(BUILDABLES)[n]; if (b) { G.buildType = b; UI.renderBuildBar(); G.updateGhostModel(); } }
+      else { const items = UI.hotbarItems(G.me); if (items[n]) G.select(items[n]); }
+    }
+    if (k === ' ') e.preventDefault();
+  });
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener('blur', () => keys.clear());
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('mousedown', (e) => {
+    if (e.button === 2) { mouse.rdown = true; mouse.moved = 0; mouse.rx = e.clientX; mouse.ry = e.clientY; }
+    if (e.button === 0) { mouse.ldown = true; primaryAction(); }
+  });
+  addEventListener('mouseup', (e) => {
+    if (e.button === 2) { if (mouse.rdown && mouse.moved < 6 && G.buildMode) demolish(); mouse.rdown = false; }
+    if (e.button === 0) mouse.ldown = false;
+  });
+  addEventListener('mousemove', (e) => {
+    mouse.x = e.clientX; mouse.y = e.clientY;
+    if (mouse.rdown) {
+      const dx = e.clientX - mouse.rx, dy = e.clientY - mouse.ry;
+      mouse.moved += Math.abs(dx) + Math.abs(dy);
+      G.cam.yaw -= dx * 0.006; G.cam.pitch = Math.max(0.05, Math.min(1.35, G.cam.pitch + dy * 0.005));
+      mouse.rx = e.clientX; mouse.ry = e.clientY;
+    }
+  });
+  cv.addEventListener('wheel', (e) => { G.cam.dist = Math.max(4, Math.min(40, G.cam.dist * (e.deltaY > 0 ? 1.1 : 0.9))); }, { passive: true });
+  if (isTouch) bindTouch();
+}
+
+const touchState = { stickId: null, sx: 0, sy: 0, ix: 0, iy: 0, camId: null, cx: 0, cy: 0, pinch: null };
+function bindTouch() {
+  const stick = $('#stick'), knob = stick.querySelector('i');
+  stick.addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; touchState.stickId = t.identifier; const r = stick.getBoundingClientRect(); touchState.sx = r.left + r.width / 2; touchState.sy = r.top + r.height / 2; e.preventDefault(); }, { passive: false });
+  addEventListener('touchmove', (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === touchState.stickId) {
+        let dx = t.clientX - touchState.sx, dy = t.clientY - touchState.sy; const d = Math.hypot(dx, dy), m = 55;
+        if (d > m) { dx *= m / d; dy *= m / d; }
+        touchState.ix = dx / m; touchState.iy = dy / m;
+        knob.style.transform = `translate(${dx}px,${dy}px)`;
+      } else if (t.identifier === touchState.camId) {
+        G.cam.yaw -= (t.clientX - touchState.cx) * 0.008; G.cam.pitch = Math.max(0.05, Math.min(1.35, G.cam.pitch + (t.clientY - touchState.cy) * 0.006));
+        touchState.cx = t.clientX; touchState.cy = t.clientY;
+      }
+    }
+  }, { passive: true });
+  const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === touchState.stickId) { touchState.stickId = null; touchState.ix = touchState.iy = 0; knob.style.transform = ''; } if (t.identifier === touchState.camId) touchState.camId = null; } };
+  addEventListener('touchend', end); addEventListener('touchcancel', end);
+  $('#c').addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; if (touchState.camId == null) { touchState.camId = t.identifier; touchState.cx = t.clientX; touchState.cy = t.clientY; } }, { passive: true });
+  let holdT = 0;
+  $('#tAct').addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); mouse.ldown = true; primaryAction(); holdT = setTimeout(() => { if (G.buildMode) demolish(); }, 650); }, { passive: false });
+  $('#tAct').addEventListener('touchend', () => { mouse.ldown = false; clearTimeout(holdT); });
+  $('#tJump').addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); keys.add(' '); setTimeout(() => keys.delete(' '), 150); }, { passive: false });
+  $('#tUse').addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); interact('primary'); }, { passive: false });
+}
+
+G.select = (item) => { G.send('select', { item }); if (G.me) { G.me.selected = item; UI.renderHotbar(G.me); } };
+G.toggleBuild = () => {
+  G.buildMode = !G.buildMode;
+  UI.renderBuildBar();
+  ghost.visible = false;
+  if (!isTouch) $('#crosshair').style.display = 'none';
+  document.querySelectorAll('#sideBtns button').forEach(b => b.classList.toggle('on', b.dataset.panel === 'build' && G.buildMode || b.dataset.panel === G.panel));
+  if (G.buildMode) UI.closePanel(), G.updateGhostModel();
+};
+
+// ------------------------------------------------------------ targeting
+function facing() { return { x: -Math.sin(G.cam.yaw), z: -Math.cos(G.cam.yaw) }; }
+function dist(x, z) { return Math.hypot(x - L.x, z - L.z); }
+function findTarget() {
+  const f = facing();
+  const fx = Math.sin(L.ry), fz = Math.cos(L.ry);
+  let best = null, bs = Infinity;
+  const consider = (kind, obj, x, z, reach, extra = {}) => {
+    const d = dist(x, z);
+    if (d > reach) return;
+    const dx = (x - L.x) / (d || 1), dz = (z - L.z) / (d || 1);
+    const look = Math.max(dx * f.x + dz * f.z, dx * fx + dz * fz);
+    const score = d + (1 - look) * 2.2 + (extra.bias || 0);
+    if (score < bs) { bs = score; best = { kind, obj, x, z, d, ...extra }; }
+  };
+  for (const n of world.nodes.values()) {
+    if (!n.alive || Math.abs(n.x - L.x) > 6 || Math.abs(n.z - L.z) > 6) continue;
+    consider('node', n, n.x, n.z, n.type === 'big_tree' ? 3.6 : n.type === 'boulder' ? 3.4 : 2.9);
+  }
+  for (const m of G.monsters.values()) {
+    if (m.type === 'dragon' && m.y - L.y > 5) continue;
+    consider('monster', m, m.x, m.z, m.type === 'serpent' ? (m.boss ? 9 : 6.5) : m.type === 'dragon' ? 5 : 3.6, { bias: -1.5 });
+  }
+  for (const c of G.chests.values()) consider('chest', c, c.data.x, c.data.z, 3.4, { bias: -0.5 });
+  for (const n of G.npcs.values()) consider('npc', n, n.x, n.z, 3.4, { bias: 0.3 });
+  for (const p of G.placed.values()) if (p.data.type !== 'torch') consider(p.data.type, p, p.data.x, p.data.z, 3.6, { bias: 0.4 });
+  consider('stash', null, G.base.x, G.base.z, 4.2, { bias: 0.2 });
+  return best;
+}
+function nearWater() {
+  for (let a = 0; a < 12; a++) {
+    const ang = a / 12 * Math.PI * 2;
+    for (const r of [1.5, 3, 4.5]) if (terrainHeight(L.x + Math.cos(ang) * r, L.z + Math.sin(ang) * r, G.seed) < -0.15) return true;
+  }
+  return false;
+}
+function nearCampfire() { for (const p of G.placed.values()) if (p.data.type === 'campfire' && dist(p.data.x, p.data.z) < 4.5) return p; return null; }
+
+function primaryAction() {
+  if (!G.me || G.meDown) return;
+  if (G.buildMode) return placeBuild();
+  const sel = G.me.selected;
+  const def = ITEMS[sel];
+  const t = G.target;
+  if (sel === 'fishing_rod' && (G.me.fishing || nearWater()) && !(t && t.kind === 'monster')) { G.send('interact', { kind: 'fish' }); L.swing = 1; return; }
+  if (def && def.kind === 'small') return useSelected();
+  if (sel === 'speedboat') return G.send('use', {});
+  L.swing = 1;
+  if (t && (t.kind === 'node' || t.kind === 'monster')) {
+    L.ry = Math.atan2(t.x - L.x, t.z - L.z);
+    G.send('hit', { kind: t.kind, id: t.obj.id });
+  } else if (t && t.kind === 'chest') G.send('interact', { kind: 'chest', id: t.obj.data.id });
+}
+function useSelected() {
+  const sel = G.me?.selected; const def = ITEMS[sel];
+  if (!def) return;
+  if (def.cooksTo && nearCampfire()) return G.send('interact', { kind: 'cook', item: sel });
+  G.send('use', {});
+}
+function interact(which) {
+  if (!G.me || G.meDown) return;
+  const t = G.target;
+  if (t) {
+    if (t.kind === 'chest') return G.send('interact', { kind: 'chest', id: t.obj.data.id });
+    if (t.kind === 'npc') {
+      if (t.obj.state === 'stone') return G.send('interact', { kind: 'revive', id: t.obj.id, role: which === 'alt' ? 'soldier' : 'worker' });
+      return G.send('interact', { kind: 'role', id: t.obj.id });
+    }
+    if (t.kind === 'stash' || t.kind === 'crate') return UI.openPanel('stash');
+    if (t.kind === 'campfire' && Object.keys(G.me.inv).some(k => ITEMS[k]?.cooksTo)) return G.send('interact', { kind: 'cook', item: G.me.selected });
+  }
+  if (nearWater()) {
+    if (G.me.tools.includes('speedboat') && !G.me.escaped) return G.send('interact', { kind: 'escape' });
+    if (G.me.inv.bottle_empty) return G.send('interact', { kind: 'fill' });
+    if (G.me.tools.includes('fishing_rod')) { G.select('fishing_rod'); return G.send('interact', { kind: 'fish' }); }
+  }
+  if (t && t.kind === 'node') { L.swing = 1; G.send('hit', { kind: 'node', id: t.obj.id }); }
+}
+
+function updatePrompt() {
+  const t = G.target = G.buildMode ? null : findTarget();
+  const pr = $('#prompt'), tg = $('#target');
+  let html = '', tgt = '';
+  const sel = G.me?.selected;
+  if (t) {
+    if (t.kind === 'node') {
+      const def = NODE_TYPES[t.obj.type];
+      const tool = def.tool === 'chop' ? '🪓' : def.tool === 'mine' ? '⛏️' : '✋';
+      tgt = `${tool} ${def.name}`;
+      const ok = def.tool === 'any' || (def.tool === 'chop' && sel === 'axe') || (def.tool === 'mine' && sel === 'pickaxe');
+      html = ok ? `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to ${def.tool === 'any' ? 'pick' : def.tool === 'chop' ? 'chop' : 'mine'} ${def.name}`
+        : `Select your ${def.tool === 'chop' ? '🪓 Axe' : '⛏️ Pickaxe'} to ${def.tool === 'chop' ? 'chop' : 'mine'} this`;
+    } else if (t.kind === 'monster') { tgt = `⚔️ ${MONSTERS[t.obj.type].name}${t.obj.boss ? ' KING' : ''}`; html = `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to attack!`; }
+    else if (t.kind === 'chest') html = `<kbd>E</kbd> Open ${t.obj.data.washed ? 'washed-up crate' : 'treasure chest'}`;
+    else if (t.kind === 'npc') {
+      if (t.obj.state === 'stone') {
+        const ok = UI.canAfford(REVIVE_COST);
+        html = `🗿 Stone passenger · Needs ${UI.costChips(REVIVE_COST)}<br>
+          <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Revive as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Revive as 🛡️ Soldier</button>`;
+      } else html = `${t.obj.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'} · <kbd>E</kbd> switch to ${t.obj.role === 'soldier' ? 'Worker' : 'Soldier'}`;
+    } else if (t.kind === 'stash' || t.kind === 'crate') html = '<kbd>E</kbd> Open the 📦 Team Stash';
+    else if (t.kind === 'campfire') html = Object.keys(G.me?.inv || {}).some(k => ITEMS[k]?.cooksTo) ? '<kbd>E</kbd> Cook food / boil water 🔥' : '🔥 Campfire (bring raw fish, crab or salt water)';
+  } else if (G.me && nearWater() && !G.buildMode) {
+    if (G.me.tools.includes('speedboat') && !G.me.escaped) html = '<kbd>E</kbd> 🚤 Escape the island!';
+    else if (G.me.inv.bottle_empty) html = '<kbd>E</kbd> Fill bottle with ocean water 🌊';
+    else if (G.me.tools.includes('fishing_rod')) html = sel === 'fishing_rod' ? `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to cast your line 🎣` : '<kbd>E</kbd> Go fishing 🎣';
+  }
+  if (isTouch) html = html.replace(/<kbd>(E|R|Click)<\/kbd>/g, (m, k) => k === 'E' ? '<kbd>E</kbd>' : '');
+  if (pr.dataset.h !== html) {
+    pr.dataset.h = html; pr.innerHTML = html; pr.style.display = html ? 'block' : 'none';
+    const w = $('#rvW'), s = $('#rvS');
+    if (w) w.onclick = (e) => { e.stopPropagation(); interact('primary'); };
+    if (s) s.onclick = (e) => { e.stopPropagation(); interact('alt'); };
+  }
+  tg.style.display = tgt ? 'block' : 'none'; tg.textContent = tgt;
+}
+
+// ------------------------------------------------------------ building
+let ghost, ghostOk = false, ghostTarget = null;
+const ray = new THREE.Raycaster();
+function setupGhost() {
+  ghost = new THREE.Mesh(box(CELL * 1.01, CELL * 1.01, CELL * 1.01), new THREE.MeshBasicMaterial({ color: '#69db7c', transparent: true, opacity: 0.45, depthWrite: false }));
+  ghost.visible = false; scene.add(ghost);
+  G.updateGhostModel = () => {
+    const b = BUILDABLES[G.buildType];
+    ghost.scale.set(1, 1, 1);
+    if (!b.block) ghost.scale.set(0.6, G.buildType === 'torch' ? 1 : 0.5, 0.6);
+  };
+}
+function updateGhost() {
+  if (!G.buildMode) { ghost.visible = false; ghostTarget = null; return; }
+  const ndc = isTouch ? new THREE.Vector2(0, 0) : new THREE.Vector2(mouse.x / innerWidth * 2 - 1, -(mouse.y / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObjects(world.blockMeshList(), false).filter(h => h.distance < 60);
+  // march along the ray to find the ground
+  let groundHit = null;
+  const o = ray.ray.origin, d = ray.ray.direction;
+  for (let t = 0.5; t < 60; t += 0.4) {
+    const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+    if (y < Math.max(terrainHeight(x, z, G.seed), -0.6)) { groundHit = { t, point: new THREE.Vector3(x, y, z) }; break; }
+  }
+  const def = BUILDABLES[G.buildType];
+  let i, j, l, point = null;
+  const bh = hits[0];
+  if (bh && (!groundHit || bh.distance < groundHit.t)) {
+    const key = bh.object.userData.keys[bh.instanceId];
+    const b = world.blocks.get(key);
+    ghostTarget = b && b.type !== 'bedrock' ? key : null;
+    const n = bh.face.normal;
+    if (!b) return;
+    if (n.y > 0.5) { i = b.i; j = b.j; l = b.l + 1; }
+    else if (n.y < -0.5) { i = b.i; j = b.j; l = b.l - 1; }
+    else { i = b.i + Math.round(n.x); j = b.j + Math.round(n.z); l = b.l; while (l > 0 && !world.blocks.has(cellKey(i, j, l - 1))) l--; }
+    point = new THREE.Vector3(cellCenter(i), world.blockY({ i, j, l }) + (def.block ? 0 : 0), cellCenter(j));
+    if (!def.block) point.y = world.blockY({ i: b.i, j: b.j, l: b.l + 1 });
+  } else if (groundHit) {
+    ghostTarget = null;
+    point = groundHit.point;
+    i = toCell(point.x); j = toCell(point.z); l = 0;
+    while (world.blocks.has(cellKey(i, j, l)) && l < 8) l++;
+  } else { ghost.visible = false; return; }
+  if (def.block) {
+    ghost.position.set(cellCenter(i), world.blockY({ i, j, l }) + CELL / 2, cellCenter(j));
+    G.ghostCell = { i, j, l };
+    ghostOk = l >= 0 && !world.blocks.has(cellKey(i, j, l)) && dist(cellCenter(i), cellCenter(j)) < 9.5 && UI.canAfford(def.cost) && !(Math.abs(cellCenter(i) - L.x) < 1.3 && Math.abs(cellCenter(j) - L.z) < 1.3 && world.blockY({ i, j, l }) < L.y + 1.8 && world.blockY({ i, j, l }) + CELL > L.y);
+  } else {
+    ghost.position.set(point.x, point.y + 0.5, point.z);
+    G.ghostPoint = { x: point.x, z: point.z };
+    ghostOk = dist(point.x, point.z) < 9.5 && UI.canAfford(def.cost) && terrainHeight(point.x, point.z, G.seed) > 0;
+  }
+  ghost.material.color.set(ghostOk ? '#69db7c' : '#ff6b6b');
+  ghost.visible = true;
+}
+function placeBuild() {
+  const def = BUILDABLES[G.buildType];
+  if (!ghost.visible) return;
+  if (!ghostOk) {
+    if (!UI.canAfford(def.cost)) UI.log(`Not enough materials for a ${def.name}. Stand near the 📦 stash to use stored materials.`, 'warn');
+    return;
+  }
+  L.swing = 1;
+  if (def.block) G.send('build', { type: G.buildType, ...G.ghostCell });
+  else G.send('build', { type: G.buildType, ...G.ghostPoint });
+}
+function demolish() {
+  if (ghostTarget) { G.send('demolish', { key: ghostTarget }); return; }
+  // remove placed things near the ghost
+  if (!ghost.visible) return;
+  let best = null, bd = 2.5;
+  for (const p of G.placed.values()) { const d = Math.hypot(p.data.x - ghost.position.x, p.data.z - ghost.position.z); if (d < bd) { bd = d; best = p; } }
+  if (best) G.send('demolish', { id: best.data.id });
+}
+
+// ------------------------------------------------------------ local player movement
+function updateLocal(dt) {
+  if (G.meDown) { L.moving = false; return; }
+  let ix = 0, iz = 0;
+  if (keys.has('w') || keys.has('arrowup')) iz += 1;
+  if (keys.has('s') || keys.has('arrowdown')) iz -= 1;
+  if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+  if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  if (touchState.stickId != null) { ix = touchState.ix; iz = -touchState.iy; }
+  const focusOn = document.activeElement === $('#chatIn');
+  if (focusOn) ix = iz = 0;
+  const f = facing();
+  const rx = -f.z, rz = f.x; // right vector
+  let mx = f.x * iz + rx * ix, mz = f.z * iz + rz * ix;
+  const ml = Math.hypot(mx, mz);
+  L.moving = ml > 0.1;
+  const inWater = terrainHeight(L.x, L.z, G.seed) < -0.7;
+  L.sprint = keys.has('shift');
+  const speed = (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml);
+  if (L.moving) {
+    mx /= ml; mz /= ml;
+    const want = Math.atan2(mx, mz);
+    let dr = want - L.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2;
+    L.ry += dr * Math.min(1, dt * 12);
+    const nx = L.x + mx * speed * dt, nz = L.z + mz * speed * dt;
+    if (!blocked(nx, L.z)) L.x = nx;
+    if (!blocked(L.x, nz)) L.z = nz;
+    const r = Math.hypot(L.x, L.z); if (r > 132) { L.x *= 132 / r; L.z *= 132 / r; }
+  }
+  // gravity + jumping
+  const ground = world.standHeight(L.x, L.z, L.y);
+  if ((keys.has(' ')) && L.onGround && !focusOn) { L.vy = inWater ? 6 : 10.6; L.onGround = false; }
+  L.vy -= 28 * dt;
+  L.y += L.vy * dt;
+  if (L.y <= ground) { L.y = ground; L.vy = 0; L.onGround = true; } else if (L.y - ground > 0.05) L.onGround = false;
+  // head bump
+  if (L.vy > 0 && world.collides(L.x, L.z, L.y + 0.3, 0.3, 1.7)) L.vy = 0;
+  L.swing = Math.max(0, L.swing - dt * 3.2);
+}
+function blocked(x, z) {
+  if (world.collides(x, z, L.y)) return true;
+  // tree trunks + boulders
+  for (const n of world.nodes.values()) {
+    if (!n.alive || Math.abs(n.x - x) > 2 || Math.abs(n.z - z) > 2) continue;
+    const r = n.type === 'big_tree' ? 0.9 : n.type === 'boulder' ? 1.4 : n.type.includes('ore') ? 1.0 : n.type === 'small_tree' || n.type === 'palm' ? 0.5 : 0;
+    if (r && Math.hypot(n.x - x, n.z - z) < r + 0.3 && Math.hypot(n.x - L.x, n.z - L.z) >= r + 0.29) return true;
+  }
+  return false;
+}
+
+// ------------------------------------------------------------ main loop
+let elapsed = 0, mapT = 0, lastNear = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  const tnow = performance.now(); const dt = Math.min(0.05, (tnow - lastFrame) / 1000); lastFrame = tnow;
+  elapsed += dt;
+  updateLocal(dt);
+  // send position
+  const now = performance.now();
+  if (now - lastSent > 66) {
+    const anim = (L.moving ? 1 : 0) | (L.swing > 0 ? 2 : 0) | (!L.onGround ? 4 : 0);
+    const key = `${L.x.toFixed(2)},${L.y.toFixed(2)},${L.z.toFixed(2)},${L.ry.toFixed(2)},${anim}`;
+    if (key !== lastSentPos) { G.send('move', { x: L.x, y: L.y, z: L.z, ry: L.ry, anim }); lastSentPos = key; }
+    lastSent = now;
+  }
+  // my model
+  meModel.position.set(L.x, L.y, L.z);
+  meModel.rotation.set(G.meDown ? -Math.PI / 2 : 0, L.ry, 0);
+  if (G.meDown) meModel.position.y += 0.4;
+  meHeldItem = setHeld(meModel, G.me?.selected, meHeldItem);
+  animateCharacter(meModel, dt, { moving: L.moving, speed: L.sprint ? 1.4 : 1, swing: L.swing, jump: !L.onGround, arms: G.me?.selected === 'fishing_rod' ? 'hold' : null });
+  // remote players
+  const k = Math.min(1, dt * 12);
+  for (const p of G.players.values()) {
+    p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.z += (p.tz - p.z) * k;
+    let dr = p.tr - p.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; p.ry += dr * k;
+    p.model.position.set(p.x, p.y + (p.down ? 0.4 : 0), p.z); p.model.rotation.set(p.down ? -Math.PI / 2 : 0, p.ry, 0);
+    p.held = setHeld(p.model, p.sel, p.held);
+    if (p.anim & 2) p.swingT = 1; p.swingT = Math.max(0, (p.swingT || 0) - dt * 3.2);
+    animateCharacter(p.model, dt, { moving: !!(p.anim & 1), swing: p.swingT, jump: !!(p.anim & 4) });
+  }
+  // monsters
+  for (const m of G.monsters.values()) {
+    const ox = m.x, oz = m.z;
+    m.x += (m.tx - m.x) * k; m.y += (m.ty - m.y) * k; m.z += (m.tz - m.z) * k;
+    let dr = m.tr - m.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; m.ry += dr * k;
+    m.model.position.set(m.x, m.type === 'serpent' ? world.ocean.position.y - 0.4 : m.y, m.z); m.model.rotation.y = m.ry;
+    animateMonster(m.model, dt, elapsed + m.id.length, Math.hypot(m.x - ox, m.z - oz) > 0.01, !!m.atk);
+    m.bar.visible = m.hp < m.maxHp;
+    if (m.bar.visible) { m.bar.set(m.hp / m.maxHp); m.bar.quaternion.copy(camera.quaternion).premultiply(m.model.quaternion.clone().invert()); }
+  }
+  // passengers
+  for (const n of G.npcs.values()) {
+    const ox = n.x, oz = n.z;
+    n.x += (n.tx - n.x) * k; n.z += (n.tz - n.z) * k;
+    let dr = n.tr - n.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; n.ry += dr * k;
+    n.model.position.set(n.x, Math.max(terrainHeight(n.x, n.z, G.seed), -1), n.z); n.model.rotation.y = n.ry;
+    if (n.state !== 'stone') {
+      if (n.busy) n.swingT = (n.swingT || 0) <= 0 ? 1 : n.swingT - dt * 2.5; else n.swingT = 0;
+      animateCharacter(n.model, dt, { moving: Math.hypot(n.x - ox, n.z - oz) > 0.005, swing: Math.max(0, n.swingT) });
+    }
+  }
+  // pickups bob
+  for (const p of G.pickups.values()) { p.t += dt; p.model.position.y = p.data.y + Math.sin(p.t * 3) * 0.15; }
+  // fire flicker + nearest lights only
+  const lights = [];
+  for (const p of G.placed.values()) {
+    const fl = p.model.userData.flame;
+    if (fl) { fl.scale.setScalar(0.85 + Math.sin(elapsed * 17 + p.data.x) * 0.12 + Math.random() * 0.06); lights.push([dist(p.data.x, p.data.z), p.model.userData.light]); }
+  }
+  lights.sort((a, b) => a[0] - b[0]);
+  lights.forEach(([d, l], idx) => { l.intensity = idx < 8 && d < 70 ? (world.isNight ? 2.2 : 0.6) : 0; });
+  // floating numbers
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i]; f.t += dt; f.s.position.y += dt * 1.5; f.s.material.opacity = 1 - f.t;
+    if (f.t > 1) { scene.remove(f.s); floaters.splice(i, 1); }
+  }
+  // world
+  const c = G.clock;
+  if (c) {
+    const frac = (c.frac + 0) % 1;
+    world.updateSky(frac, new THREE.Vector3(L.x, L.y, L.z), dt);
+    world.updateWave(c.wave, dt, elapsed);
+    if (c.wave && world.waveS != null) {
+      const p = L.x * c.wave.vx + L.z * c.wave.vz;
+      const d = Math.abs(p - world.waveS);
+      if (d < 25) shake = Math.max(shake, 0.4 * (1 - d / 25));
+    }
+  }
+  world.update(dt, elapsed);
+  // camera
+  const cam = G.cam;
+  const target = new THREE.Vector3(L.x, L.y + 2.2, L.z);
+  const off = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)).multiplyScalar(cam.dist);
+  camera.position.copy(target).add(off);
+  const gy = Math.max(terrainHeight(camera.position.x, camera.position.z, G.seed), world.ocean.position.y) + 0.6;
+  if (camera.position.y < gy) camera.position.y = gy;
+  if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; shake = Math.max(0, shake - dt * 0.8); }
+  camera.lookAt(target);
+  updateGhost();
+  if (now - lastNear > 120) { updatePrompt(); lastNear = now; }
+  UI.tickProgress();
+  mapT += dt; if (mapT > 0.25) { mapT = 0; UI.drawMinimap(); }
+  renderer.render(scene, camera);
+}
+
+setupLobby();

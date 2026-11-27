@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Tidal Island 🏝️🌊</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏝️</text></svg>">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+</head>
+<body>
+
+<!-- ===================== LOBBY ===================== -->
+<div id="lobby">
+  <div class="lobby-card">
+    <h1>🏝️ TIDAL ISLAND <span>🌊</span></h1>
+    <p class="tag">Your plane crashed on a cursed island. Build a shelter, revive the passengers,<br>fight the monsters and survive <b>5 tidal waves</b> to escape!</p>
+    <div class="lobby-grid">
+      <div class="avatar-col">
+        <canvas id="preview" width="260" height="300"></canvas>
+        <div class="row"><label>Name</label><input id="name" maxlength="16" placeholder="Your name"></div>
+        <div class="picker" data-k="skin"><label>Skin</label></div>
+        <div class="picker" data-k="hair"><label>Hair</label></div>
+        <div class="picker opts" data-k="hairStyle"><label>Style</label></div>
+        <div class="picker" data-k="shirt"><label>Shirt</label></div>
+        <div class="picker" data-k="pants"><label>Pants</label></div>
+        <div class="picker opts" data-k="face"><label>Face</label></div>
+        <button class="small" id="resetLook">Back to crash clothes</button>
+      </div>
+      <div class="join-col">
+        <h3>Join an island</h3>
+        <div class="row"><label>Island code</label><input id="room" maxlength="8" placeholder="e.g. GRAYSON"></div>
+        <p class="hint">Friends who type the same code land on the same island.</p>
+        <div class="row"><label>Day length</label><select id="speed"></select></div>
+        <p class="hint">Day length is set when an island is first created. 12 days until each tidal wave.</p>
+        <button id="play" class="big">▶ PLAY</button>
+        <h3>Islands online now</h3>
+        <div id="roomList"><p class="hint">Looking...</p></div>
+      </div>
+    </div>
+    <details class="howto">
+      <summary>How to play</summary>
+      <div class="howto-grid">
+        <div><b>Move</b> WASD / arrows · <b>Jump</b> Space · <b>Sprint</b> Shift</div>
+        <div><b>Camera</b> right-click drag (or drag on a phone) · <b>Zoom</b> mouse wheel</div>
+        <div><b>Use / Hit</b> left click · <b>Interact</b> E · <b>Hotbar</b> 1-9</div>
+        <div><b>Craft</b> C · <b>Build</b> B · <b>Bag</b> I · <b>Chat</b> Enter · <b>Help</b> H</div>
+      </div>
+      <ul>
+        <li>🪓 Chop trees for <b>wood</b> (small tree 5 kg, big tree 20 kg) and <b>leaves</b>. Palms drop <b>coconuts</b>.</li>
+        <li>✋ You can only carry 20 kg in your hands. Drop materials at the <b>📦 Team Stash</b> or craft a <b>🛒 Wagon</b>.</li>
+        <li>🗿 Spend 20 kg wood, 8 leaves, 3 rocks and 1 coconut to <b>revive a stone passenger</b> as a Worker or a Soldier (up to 12).</li>
+        <li>🧱 Build walls: wood (weak), stone (stronger), iron (strongest). The wave comes from the direction shown the day before!</li>
+        <li>🌊 Every 12 days a tidal wave hits. Survive 5 waves and a 🚤 speedboat unlocks. Drive it into the water to win!</li>
+      </ul>
+    </details>
+  </div>
+</div>
+
+<!-- ===================== GAME ===================== -->
+<div id="game" hidden>
+  <canvas id="c"></canvas>
+  <div id="vignette"></div>
+
+  <div id="stats">
+    <div class="bar hp"><span>❤️</span><div><i></i></div><b></b></div>
+    <div class="bar food"><span>🍗</span><div><i></i></div><b></b></div>
+    <div class="bar water"><span>💧</span><div><i></i></div><b></b></div>
+    <div class="carry"><span id="carryTxt"></span><span id="pouchTxt"></span></div>
+  </div>
+
+  <div id="clock">
+    <div id="dayTxt"></div>
+    <div id="waveTxt"></div>
+    <div class="daybar"><i></i></div>
+  </div>
+
+  <div id="mapBox">
+    <canvas id="minimap" width="170" height="170"></canvas>
+    <div id="wavesDone"></div>
+    <div id="roomTag"></div>
+  </div>
+
+  <div id="log"></div>
+  <div id="gains"></div>
+
+  <div id="sideBtns">
+    <button data-panel="craft" title="Craft (C)">🔨<small>Craft</small></button>
+    <button data-panel="build" title="Build (B)">🧱<small>Build</small></button>
+    <button data-panel="bag" title="Bag (I)">🎒<small>Bag</small></button>
+    <button data-panel="help" title="Help (H)">❓<small>Help</small></button>
+  </div>
+
+  <div id="prompt"></div>
+  <div id="target"></div>
+  <div id="crosshair">+</div>
+  <div id="progress" hidden><div><i></i></div><span></span></div>
+  <div id="bigMsg"></div>
+
+  <div id="hotbar"></div>
+  <div id="buildBar" hidden></div>
+
+  <div id="panel" hidden>
+    <div class="panel-head"><h2></h2><button class="x">✕</button></div>
+    <div class="panel-body"></div>
+  </div>
+
+  <div id="chatBox" hidden><input id="chatIn" maxlength="80" placeholder="Say something nice... (Enter to send)"></div>
+
+  <div id="overlay" hidden><div class="ov-card"></div></div>
+
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <div id="tbtns">
+      <button id="tAct">👊</button>
+      <button id="tJump">⤴</button>
+      <button id="tUse">E</button>
+    </div>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>
