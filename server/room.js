@@ -109,13 +109,14 @@ export class Room {
     for (let i = 0; i < 90; i++) addNode('big_tree', randomLand(false));
     for (let i = 0; i < 55; i++) addNode('palm', randomLand(true));
     for (let i = 0; i < 70; i++) addNode('bush', randomLand(false));
+    for (let i = 0; i < 110; i++) addNode('leaf_bush', randomLand(false));
     for (let i = 0; i < 40; i++) addNode('rock', randomLand(rng() < 0.4));
     for (let i = 0; i < 35; i++) addNode('boulder', randomLand(false));
     // a few starter resources close to camp
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
       const p = { x: this.base.x + Math.cos(a) * r, z: this.base.z + Math.sin(a) * r };
-      if (this.ground(p.x, p.z) > 0.2 && !blocked(p.x, p.z, -6)) addNode(['small_tree', 'bush', 'rock', 'palm', 'small_tree'][i % 5], p);
+      if (this.ground(p.x, p.z) > 0.2 && !blocked(p.x, p.z, -6)) addNode(['small_tree', 'leaf_bush', 'rock', 'palm', 'bush', 'leaf_bush'][i % 6], p);
     }
     // ores inside caves
     for (const cv of this.caves) {

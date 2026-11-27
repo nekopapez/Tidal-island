@@ -305,7 +305,7 @@ function bindNetwork() {
   socket.on('chest', (c) => { if (c.removed) { const o = G.chests.get(c.id); if (o) { scene.remove(o.model); G.chests.delete(c.id); } } else addChest(c); });
   socket.on('fx', (f) => {
     const P = world.particles;
-    if (f.type === 'chip') P.burst(f.x, f.y, f.z, /tree|palm|bush/.test(f.node) ? '#8b5a2b' : '#777', 6, 4, 0.5);
+    if (f.type === 'chip') P.burst(f.x, f.y, f.z, /bush/.test(f.node) ? '#4caf50' : /tree|palm/.test(f.node) ? '#8b5a2b' : '#777', 6, 4, 0.5);
     else if (f.type === 'hit') { P.burst(f.x, f.y, f.z, '#ffffff', 8, 4, 0.4); floatText(`-${f.dmg}`, f.x, f.y + 1, f.z, '#ffd43b'); }
     else if (f.type === 'poof') P.burst(f.x, f.y, f.z, '#e9ecef', f.big ? 60 : 24, f.big ? 9 : 5, 1.1);
     else if (f.type === 'sparkle') P.burst(f.x, f.y, f.z, '#ffe066', f.big ? 40 : 18, 4, 1.2, 1.4);

@@ -1,6 +1,6 @@
 // The island: terrain, ocean, sky, trees and rocks, building blocks, the tidal wave, particles.
 import * as THREE from 'three';
-import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START } from '../shared.js';
+import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32 } from '../shared.js';
 import { mat, part, BLOCK_MATS, box } from './models.js';
 
 export class World {
@@ -20,6 +20,36 @@ export class World {
     this.blocksDirty = true;
     this.shakes = new Map();
     this.seaLevel = 0;
+    this.buildGroundCover();
+  }
+
+  buildGroundCover() {
+    const rng = mulberry32(this.seed ^ 0x9a55);
+    const place = (geo, material, n, ok, scale, cast = false) => {
+      const im = new THREE.InstancedMesh(geo, material, n);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
+      let k = 0;
+      for (let t = 0; t < n * 4 && k < n; t++) {
+        const x = (rng() - 0.5) * 290, z = (rng() - 0.5) * 290, y = this.h(x, z);
+        if (!ok(x, z, y)) continue;
+        const s = scale[0] + rng() * (scale[1] - scale[0]);
+        q.setFromEuler(new THREE.Euler((rng() - 0.5) * 0.3, rng() * 6.28, (rng() - 0.5) * 0.3));
+        m4.compose(new THREE.Vector3(x, y - 0.05, z), q, new THREE.Vector3(s, s * (0.8 + rng() * 0.5), s));
+        im.setMatrixAt(k, m4);
+        im.setColorAt(k, col.setHSL(0, 0, 0.8 + rng() * 0.35));
+        k++;
+      }
+      im.count = k; im.castShadow = cast; im.receiveShadow = true;
+      this.scene.add(im);
+      return im;
+    };
+    const jungle = (x, z, y) => y > 0.95 && !isBeach(x, z, this.seed);
+    place(GEO.grass(), mat('#5f9f3a', { flatShading: true, side: THREE.DoubleSide }), 4500, jungle, [0.7, 1.4]);
+    place(GEO.grass(), mat('#7fb24a', { flatShading: true, side: THREE.DoubleSide }), 1500, jungle, [0.5, 1.0]);
+    place(GEO.fern(), mat('#3d8b3d', { flatShading: true, side: THREE.DoubleSide }), 700, jungle, [0.7, 1.3]);
+    for (const c of ['#ffd43b', '#f06595', '#ffffff', '#845ef7', '#ff922b']) place(GEO.flower(), mat(c, { flatShading: true }), 90, jungle, [0.8, 1.3]);
+    place(GEO.grass(), mat('#b9b06a', { flatShading: true, side: THREE.DoubleSide }), 500, (x, z, y) => y > 0.15 && isBeach(x, z, this.seed), [0.5, 0.9]);
+    place(GEO.rock(0.18), mat('#b8b2a2', { flatShading: true }), 300, (x, z, y) => y > -0.2 && isBeach(x, z, this.seed), [0.6, 1.4]);
   }
 
   // ---------- sky + lights ----------
@@ -171,22 +201,81 @@ export class World {
     const P = (geo, color, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => ({
       geo, mat: typeof color === 'string' ? mat(color, { flatShading: true }) : color,
       local: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)),
+      tint: typeof color === 'string' && /^#[2-5]/.test(color) === false,
     });
-    const trunk = '#7a5230';
+    const G = GEO;
+    const bark = '#6b4a2f', barkDark = '#5a3d26';
     switch (type) {
-      case 'small_tree': return [P(box(0.55, 3, 0.55), trunk, 0, 1.5, 0), P(box(2.4, 2.0, 2.4), '#3fa34d', 0, 3.6, 0), P(box(1.4, 1.0, 1.4), '#4cba5a', 0, 5.0, 0)];
-      case 'big_tree': return [P(box(1.1, 6.5, 1.1), '#6a4426', 0, 3.25, 0), P(box(4.8, 2.6, 4.8), '#2d7d3a', 0, 6.8, 0), P(box(3.4, 2.2, 3.4), '#36904a', 0, 8.9, 0), P(box(1.8, 1.4, 1.8), '#3fa34d', 0, 10.4, 0), P(box(1.6, 0.5, 0.5), '#6a4426', 0.9, 4.5, 0, 0, 0, 0.5)];
+      case 'small_tree': return [
+        P(G.trunk(0.16, 0.3, 3.4), bark, 0, 1.7, 0),
+        P(G.cyl(0.06, 0.1, 1.2), bark, 0.35, 2.6, 0, 0, 0, -0.9),
+        P(G.blob(1.35), '#3f8f3f', 0, 3.9, 0, 0.3, 0.2, 0.1),
+        P(G.blob(1.05), '#4ea64a', 0.75, 3.4, 0.35, 0.5),
+        P(G.blob(0.95), '#3a8538', -0.6, 4.4, -0.3, 0.2, 1.1),
+        P(G.blob(0.8), '#5bb354', 0.1, 5.0, 0.2, 0.9),
+      ];
+      case 'big_tree': return [
+        P(G.trunk(0.45, 0.85, 7.5), barkDark, 0, 3.75, 0),
+        P(G.cyl(0.25, 0.5, 1.6), barkDark, 0.75, 0.5, 0, 0, 0, -1.1),
+        P(G.cyl(0.25, 0.5, 1.6), barkDark, -0.55, 0.5, 0.55, 0.9, 0, 0.7),
+        P(G.cyl(0.25, 0.45, 1.5), barkDark, -0.2, 0.5, -0.75, -1.0, 0, 0),
+        P(G.cyl(0.14, 0.25, 3.2), barkDark, 1.3, 6.2, 0, 0, 0, -0.9),
+        P(G.cyl(0.14, 0.25, 3.0), barkDark, -1.1, 6.6, 0.5, 0.4, 0, 0.9),
+        P(G.blob(2.6), '#2f7a35', 0, 8.6, 0, 0.2),
+        P(G.blob(2.1), '#3b8c3d', 2.3, 7.6, 0.6, 0.7, 0.4),
+        P(G.blob(2.0), '#2a6e31', -2.1, 7.9, 0.9, 0.3, 1.2),
+        P(G.blob(1.9), '#358541', 0.4, 7.5, -2.1, 1.1),
+        P(G.blob(1.7), '#44994a', 0.2, 10.4, 0.3, 0.6, 0.8),
+      ];
       case 'palm': {
-        const parts = [P(box(0.5, 2.2, 0.5), '#9b7447', 0, 1.1, 0, 0, 0, 0.08), P(box(0.45, 2.2, 0.45), '#a77f50', 0.25, 3.2, 0, 0, 0, 0.16), P(box(0.4, 2, 0.4), '#9b7447', 0.6, 5.2, 0, 0, 0, 0.22)];
-        for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; parts.push(P(box(3.2, 0.12, 0.9), '#4caf50', 0.9 + Math.cos(a) * 1.5, 6.2, Math.sin(a) * 1.5, 0, -a, -0.35)); }
-        parts.push(P(box(0.45, 0.45, 0.45), '#6b4a2a', 0.8, 5.8, 0.35), P(box(0.45, 0.45, 0.45), '#6b4a2a', 1.1, 5.8, -0.3));
+        const parts = [];
+        // curved, ringed trunk
+        let x = 0, y = 0;
+        for (let k = 0; k < 6; k++) {
+          const tilt = 0.06 + k * 0.045, h = 1.15;
+          const cx = x + Math.sin(tilt) * h / 2, cy = y + Math.cos(tilt) * h / 2;
+          parts.push(P(G.trunk(0.2, 0.26, h), k % 2 ? '#a07a4f' : '#8c6a44', cx, cy, 0, 0, 0, -tilt));
+          x += Math.sin(tilt) * h; y += Math.cos(tilt) * h;
+        }
+        // drooping fronds: an upward part and a hanging tip
+        for (let k = 0; k < 8; k++) {
+          const a = k / 8 * Math.PI * 2 + 0.2;
+          const c = Math.cos(a), s2 = Math.sin(a);
+          parts.push(P(G.frond(), k % 2 ? '#3f9e44' : '#4caf50', x + c * 1.0, y + 0.25, s2 * 1.0, 0, -a, 0.25));
+          parts.push(P(G.frond(), k % 2 ? '#36893b' : '#43a047', x + c * 2.6, y - 0.35, s2 * 2.6, 0, -a, -0.55, 0.85, 1, 0.9));
+        }
+        parts.push(P(G.ball(0.26), '#5d3e1e', x + 0.25, y - 0.35, 0.2), P(G.ball(0.26), '#6b4a26', x - 0.15, y - 0.4, 0.3), P(G.ball(0.25), '#5d3e1e', x + 0.05, y - 0.38, -0.3));
         return parts;
       }
-      case 'bush': return [P(box(1.6, 1.1, 1.6), '#3c8f3c', 0, 0.55, 0), P(box(1.1, 0.6, 1.1), '#48a548', 0, 1.25, 0), P(box(0.25, 0.25, 0.25), '#3b5bdb', 0.55, 1.0, 0.7), P(box(0.25, 0.25, 0.25), '#4263eb', -0.6, 0.8, 0.6), P(box(0.25, 0.25, 0.25), '#3b5bdb', 0.2, 1.5, -0.4), P(box(0.25, 0.25, 0.25), '#5c7cfa', -0.3, 1.2, -0.7)];
-      case 'rock': return [P(box(0.8, 0.5, 0.7), '#8d8d88', 0, 0.2, 0, 0, 0.4), P(box(0.5, 0.4, 0.5), '#9e9e98', 0.6, 0.15, 0.3, 0, 1), P(box(0.45, 0.35, 0.4), '#7c7c77', -0.5, 0.12, -0.3)];
-      case 'boulder': return [P(new THREE.IcosahedronGeometry(1.5, 0), '#8a8a85', 0, 1.0, 0, 0, 0, 0, 1, 0.85, 1), P(new THREE.IcosahedronGeometry(0.8, 0), '#9a9a94', 1.0, 0.5, 0.6)];
-      case 'coal_ore': return [P(new THREE.IcosahedronGeometry(1.1, 0), '#555350', 0, 0.8, 0), P(box(0.35, 0.35, 0.35), '#111', 0.6, 1.0, 0.6), P(box(0.3, 0.3, 0.3), '#151515', -0.5, 1.3, 0.5), P(box(0.3, 0.3, 0.3), '#111', 0.1, 1.6, -0.6)];
-      case 'iron_ore': return [P(new THREE.IcosahedronGeometry(1.2, 0), '#6c6a66', 0, 0.85, 0), P(box(0.35, 0.35, 0.35), '#e0a77a', 0.65, 1.0, 0.55), P(box(0.3, 0.3, 0.3), '#d89060', -0.55, 1.4, 0.5), P(box(0.3, 0.3, 0.3), '#e8b48a', 0.1, 1.7, -0.6)];
+      case 'bush': return [
+        P(G.blob(0.85), '#2f7d32', 0, 0.6, 0, 0.3),
+        P(G.blob(0.7), '#388e3c', 0.6, 0.5, 0.3, 0.8),
+        P(G.blob(0.65), '#2e7031', -0.55, 0.55, -0.2, 1.2),
+        P(G.blob(0.55), '#43a047', 0.1, 1.15, -0.1, 0.5),
+        ...[[0.6, 0.9, 0.55], [-0.5, 0.95, 0.5], [0.2, 1.4, 0.4], [0.85, 0.6, -0.2], [-0.75, 0.7, -0.45], [-0.1, 0.8, 0.85], [0.4, 1.1, -0.6], [-0.3, 1.3, -0.3]]
+          .map(([bx, by, bz], k) => P(G.ball(0.13), k % 3 === 0 ? '#c92a2a' : '#3b5bdb', bx, by, bz)),
+      ];
+      case 'leaf_bush': {
+        const parts = [P(G.blob(0.55), '#4caf50', 0, 0.45, 0, 0.4)];
+        for (let k = 0; k < 9; k++) {
+          const a = k / 9 * Math.PI * 2;
+          parts.push(P(G.leaf(), k % 2 ? '#5cb85c' : '#66bb6a', Math.cos(a) * 0.55, 0.45, Math.sin(a) * 0.55, 0, -a, 0.55 + (k % 3) * 0.12));
+        }
+        for (let k = 0; k < 4; k++) {
+          const a = k / 4 * Math.PI * 2 + 0.4;
+          parts.push(P(G.leaf(), '#7cc576', Math.cos(a) * 0.3, 0.8, Math.sin(a) * 0.3, 0, -a, 1.05, 0.7, 1, 0.7));
+        }
+        return parts;
+      }
+      case 'rock': return [P(G.rock(0.45), '#8d8d88', 0, 0.22, 0, 0.3, 0.4, 0, 1.2, 0.7, 1), P(G.rock(0.3), '#9e9e98', 0.6, 0.15, 0.3, 0.8, 1), P(G.rock(0.28), '#7c7c77', -0.45, 0.12, -0.35, 0.2, 2)];
+      case 'boulder': return [
+        P(G.rock(1.55), '#85857f', 0, 1.0, 0, 0.2, 0.5, 0.1, 1.1, 0.8, 1),
+        P(G.rock(0.85), '#93938d', 1.25, 0.5, 0.6, 0.6, 1.2),
+        P(G.rock(0.6), '#7a7a74', -1.1, 0.35, -0.7, 1.1),
+        P(G.blob(0.9), '#5a8f3c', 0.1, 1.95, 0.1, 0, 0, 0, 1.3, 0.35, 1.1),
+      ];
+      case 'coal_ore': return [P(G.rock(1.15), '#55534f', 0, 0.8, 0, 0.4, 0.2), P(G.box(0.38), '#111', 0.7, 1.0, 0.55, 0.5, 0.3), P(G.box(0.3), '#1a1a1a', -0.6, 1.3, 0.45, 0.2, 0.8), P(G.box(0.32), '#111', 0.1, 1.7, -0.6, 0.9, 0.4), P(G.box(0.26), '#161616', -0.3, 0.6, -0.85, 0.3)];
+      case 'iron_ore': return [P(G.rock(1.25), '#6c6a66', 0, 0.85, 0, 0.3, 0.7), P(G.box(0.36), '#e0a77a', 0.72, 1.0, 0.55, 0.4, 0.2), P(G.box(0.3), '#d89060', -0.6, 1.4, 0.45, 0.8), P(G.box(0.32), '#e8b48a', 0.1, 1.8, -0.6, 0.3, 0.9), P(G.box(0.26), '#cf8a5a', -0.4, 0.6, -0.9, 0.6)];
     }
     return [];
   }
@@ -198,6 +287,13 @@ export class World {
       const arr = byType[type];
       const meshes = parts.map(p => {
         const im = new THREE.InstancedMesh(p.geo, p.mat, arr.length);
+        const col = new THREE.Color();
+        for (let k = 0; k < arr.length; k++) {
+          const r = hashRand(arr[k].x * 3.1 + arr[k].z * 1.7);
+          col.setHSL(0, 0, 1).multiplyScalar(0.86 + r * 0.24);
+          if (p.tint) col.offsetHSL((r - 0.5) * 0.04, 0, 0);
+          im.setColorAt(k, col);
+        }
         im.castShadow = true; im.receiveShadow = true;
         this.scene.add(im);
         return im;
@@ -324,6 +420,50 @@ export class World {
     this.particles.update(dt);
   }
 }
+
+// Shared low-poly shapes (made once, reused by every tree)
+const geoCache = new Map();
+const cached = (key, make) => { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); };
+function lumpy(geo, amt, seed) {
+  const pos = geo.attributes.position, v = new THREE.Vector3();
+  const r = mulberry32(seed);
+  const seen = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const key = v.x.toFixed(3) + v.y.toFixed(3) + v.z.toFixed(3);
+    if (!seen.has(key)) seen.set(key, 1 + (r() - 0.5) * amt);
+    v.multiplyScalar(seen.get(key));
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const GEO = {
+  trunk: (r0, r1, h) => cached(`t${r0}${r1}${h}`, () => new THREE.CylinderGeometry(r0, r1, h, 7)),
+  cyl: (r0, r1, h) => cached(`c${r0}${r1}${h}`, () => new THREE.CylinderGeometry(r0, r1, h, 5)),
+  blob: (r) => cached(`b${r}`, () => lumpy(new THREE.IcosahedronGeometry(r, 1), 0.28, Math.round(r * 100))),
+  ball: (r) => cached(`o${r}`, () => new THREE.SphereGeometry(r, 7, 5)),
+  rock: (r) => cached(`r${r}`, () => lumpy(new THREE.DodecahedronGeometry(r, 0), 0.35, Math.round(r * 77))),
+  box: (s) => cached(`x${s}`, () => new THREE.BoxGeometry(s, s, s)),
+  // a palm frond: long tapered flat leaf
+  frond: () => cached('frond', () => { const g = new THREE.ConeGeometry(0.45, 2.6, 4, 1); g.rotateZ(-Math.PI / 2); g.scale(1, 0.12, 1); return g; }),
+  // a single wide leaf for leafy bushes
+  leaf: () => cached('leaf', () => { const g = new THREE.SphereGeometry(0.5, 6, 3); g.scale(1.3, 0.08, 0.45); g.translate(0.55, 0, 0); return g; }),
+  grass: () => cached('grass', () => {
+    const g = new THREE.BufferGeometry(), v = [];
+    for (let k = 0; k < 4; k++) { const a = k / 4 * Math.PI * 2 + 0.3, c = Math.cos(a) * 0.12, s = Math.sin(a) * 0.12, lean = 0.15;
+      v.push(-s, 0, c, s, 0, -c, Math.cos(a) * lean, 0.55 + (k % 2) * 0.2, Math.sin(a) * lean); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals(); return g;
+  }),
+  fern: () => cached('fern', () => {
+    const g = new THREE.BufferGeometry(), v = [];
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+      v.push(-s * 0.12, 0.05, c * 0.12, s * 0.12, 0.05, -c * 0.12, c * 0.9, 0.45, s * 0.9);
+      v.push(-s * 0.12 + c * 0.45, 0.32, c * 0.12 + s * 0.45, s * 0.12 + c * 0.45, 0.32, -c * 0.12 + s * 0.45, c * 1.2, 0.2, s * 1.2); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals(); return g;
+  }),
+  flower: () => cached('flower', () => { const g = new THREE.IcosahedronGeometry(0.13, 0); g.translate(0, 0.45, 0); return g; }),
+};
 
 function hashRand(v) { const s = Math.sin(v) * 43758.5453; return s - Math.floor(s); }
 

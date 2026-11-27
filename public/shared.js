@@ -84,6 +84,7 @@ export const NODE_TYPES = {
   big_tree: { name: 'Big Tree', hp: 55, tool: 'chop', drops: { wood: 20, leaves: 5 }, respawn: 300 },
   palm: { name: 'Palm Tree', hp: 25, tool: 'chop', drops: { wood: 8, leaves: 3, coconut: 2 }, respawn: 240 },
   bush: { name: 'Berry Bush', hp: 1, tool: 'any', drops: { berries: 3 }, respawn: 120 },
+  leaf_bush: { name: 'Leafy Bush', hp: 1, tool: 'any', drops: { leaves: 4 }, respawn: 90 },
   rock: { name: 'Loose Rocks', hp: 1, tool: 'any', drops: { rocks: 3 }, respawn: 150 },
   boulder: { name: 'Big Stone', hp: 40, tool: 'mine', drops: { stone: 12 }, respawn: 300 },
   coal_ore: { name: 'Coal', hp: 30, tool: 'mine', drops: { coal: 3 }, respawn: 240 },
