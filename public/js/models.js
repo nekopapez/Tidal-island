@@ -183,7 +183,11 @@ export function animateCharacter(g, dt, { moving = false, speed = 1, swing = 0, 
 export function makeHeld(item) {
   const g = new THREE.Group();
   const wood = '#8b5a2b';
-  if (item === 'axe') { g.add(part(0.12, 1.1, 0.12, wood, 0, 0.3, 0)); g.add(part(0.08, 0.4, 0.45, '#b8bcc2', 0, 0.75, 0.18)); }
+  if (item === 'stone_axe' || item === 'iron_axe') { g.add(part(0.12, 1.2, 0.12, wood, 0, 0.3, 0)); g.add(part(0.12, 0.45, 0.55, item === 'iron_axe' ? '#dfe6ee' : '#8d8d88', 0, 0.8, 0.2)); }
+  else if (item === 'iron_pickaxe') { g.add(part(0.12, 1.2, 0.12, wood, 0, 0.3, 0)); g.add(part(0.12, 0.18, 1.1, '#dfe6ee', 0, 0.88, 0)); }
+  else if (item === 'spear') { g.add(part(0.09, 2.2, 0.09, wood, 0, 0.6, 0)); const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.4, 4), mat('#8d8d88')); tip.position.y = 1.85; g.add(tip); }
+  else if (item === 'hammer') { g.add(part(0.12, 0.9, 0.12, wood, 0, 0.25, 0)); g.add(part(0.25, 0.25, 0.6, '#6c6a66', 0, 0.7, 0)); }
+  else if (item === 'axe') { g.add(part(0.12, 1.1, 0.12, wood, 0, 0.3, 0)); g.add(part(0.08, 0.4, 0.45, '#b8bcc2', 0, 0.75, 0.18)); }
   else if (item === 'pickaxe') { g.add(part(0.12, 1.1, 0.12, wood, 0, 0.3, 0)); g.add(part(0.1, 0.16, 1.0, '#8d939b', 0, 0.82, 0)); }
   else if (item === 'stone_sword') { g.add(part(0.1, 0.3, 0.1, wood, 0, 0, 0)); g.add(part(0.4, 0.08, 0.1, '#555', 0, 0.15, 0)); g.add(part(0.18, 1.0, 0.08, '#9c9c96', 0, 0.7, 0)); }
   else if (item === 'iron_sword') { g.add(part(0.1, 0.3, 0.1, '#333', 0, 0, 0)); g.add(part(0.45, 0.08, 0.1, '#d4af37', 0, 0.15, 0)); g.add(part(0.18, 1.2, 0.06, '#dfe6ee', 0, 0.8, 0)); }

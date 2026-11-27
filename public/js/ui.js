@@ -1,5 +1,5 @@
 // HUD, menus, panels and the minimap.
-import { ITEMS, RECIPES, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
+import { ITEMS, RECIPES, RECIPE_TABS, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
 
 const $ = (s) => document.querySelector(s);
 let G = null;
@@ -72,7 +72,7 @@ export function renderStats(me) {
   set('hp', me.hp); set('food', me.food); set('water', me.water);
   $('#dkHp').textContent = hud && !hud.stats ? Math.round(me.hp) : '';
   const c = $('#carryTxt'), p = $('#pouchTxt');
-  c.textContent = `${me.carry >= me.carryMax ? '✋' : me.carryMax > 20 ? '🛒' : '✋'} ${me.carry}/${me.carryMax} kg`;
+  c.textContent = `${me.carryMax >= 500 ? '🛻' : me.carryMax > 100 ? '🛒' : '✋'} ${me.carry}/${me.carryMax} kg`;
   c.className = me.carry >= me.carryMax ? 'full' : '';
   p.textContent = `👝 ${me.pouch}/${me.pouchMax}`;
   p.className = me.pouch >= me.pouchMax ? 'full' : '';
@@ -207,13 +207,16 @@ export function refreshPanel() {
   const stashNote = nearStash() ? '<div class="note ok">📦 Near the team stash: you can use stash materials.</div>' : '<div class="note">Tip: stand near the 📦 Team Stash to use materials stored there.</div>';
   if (G.panel === 'craft') {
     head.textContent = '🔨 Crafting';
-    body.innerHTML = stashNote + RECIPES.map(r => {
+    G.craftTab ||= 'tools';
+    const tabs = `<div class="tabs">${Object.entries(RECIPE_TABS).map(([k, v]) => `<button class="tab ${G.craftTab === k ? 'on' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>`;
+    body.innerHTML = tabs + stashNote + RECIPES.filter(r => r.cat === G.craftTab).map(r => {
       const it = ITEMS[r.out];
       const owned = it.kind === 'tool' && me.tools.includes(r.out);
       return `<div class="recipe"><div class="ic">${it.icon}</div><div class="info"><div class="nm">${it.name}</div><div class="ds">${r.desc}</div>${costChips(r.cost)}</div>
         <button data-r="${r.id}" ${owned || !canAfford(r.cost) ? 'disabled' : ''}>${owned ? '✔ Have' : 'Craft'}</button></div>`;
-    }).join('') + `<div class="recipe"><div class="ic">🗿</div><div class="info"><div class="nm">Revive a passenger</div><div class="ds">Walk up to a stone passenger and press E.</div>${costChips(REVIVE_COST)}</div></div>`;
+    }).join('') + (G.craftTab === 'tools' ? `<div class="recipe"><div class="ic">🗿</div><div class="info"><div class="nm">Revive a passenger</div><div class="ds">Walk up to a stone passenger and press E.</div>${costChips(REVIVE_COST)}</div></div>` : '');
     if (!commit()) return;
+    body.querySelectorAll('button[data-tab]').forEach(b => b.onclick = () => { G.craftTab = b.dataset.tab; refreshPanel(); });
     body.querySelectorAll('button[data-r]').forEach(b => b.onclick = () => G.send('craft', { id: b.dataset.r }));
   } else if (G.panel === 'bag') {
     head.textContent = '🎒 Your Bag';
@@ -251,7 +254,9 @@ export function helpHtml() {
   <li><b>Goal:</b> survive <b>5 tidal waves</b> (one every ${DAYS_PER_WAVE} days). Then a 🚤 speedboat appears: take it to the water to win!</li>
   <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Zoom with wheel, +/− or the ＋/－ buttons · Left click use/hit · E interact · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
   <li>🪓 <b>Chop trees</b> with your axe: small tree = 5 kg wood, big tree = 20 kg. Palms give 🥥 coconuts. Berry bushes give 🫐 berries. <b>Leafy bushes</b> give 🍃 leaves (just walk up and click, no tool needed).</li>
-  <li>✋ You can only carry <b>20 kg</b>. Drop it at the <b>📦 Team Stash</b> (press E) or craft a 🛒 Wagon (140 kg).</li>
+  <li>✋ You can carry <b>100 kg</b> of wood, stone and iron, and 40 small things (leaves, rocks, food). Drop extras at the <b>📦 Team Stash</b> (press E). Craft a 🛒 Wagon (250 kg), 🛻 Big Cart (500 kg), 👝 Pouch or 🎒 Backpack to carry more.</li>
+  <li>🔥 Every <b>campfire</b> makes a glowing <b>force field</b> (100 health). Monsters can't get in! Each monster hit takes away 1. It comes back every sunrise, or feed the fire 2 kg of wood (press E) to power it up. Build lots of campfires!</li>
+  <li>🔨 The crafting menu has tabs: better axes and pickaxes, spears and swords, <b>armor</b>, running shoes, a lantern, and food like fruit salad and fish stew. Craft a <b>Repair Hammer</b> to fix damaged walls.</li>
   <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>
   <li>🏝️ <b>Castaways</b> (yellow dots on the map) live alone in the jungle. Bring them 4 🫐 berries and 1 🥥 coconut and they'll join you as workers or soldiers!</li>
   <li>⛈️ <b>Storms</b> roll in every couple of days. Freezing rain and lightning hurt anyone outside. Build a ⛺ <b>Tent</b> (10 leaves, 6 wood): when a storm comes, your workers and soldiers <b>walk to your tents on their own</b> (6 fit in each tent). No tent means they get hurt! You can also build a 🛖 <b>Roof</b> on top of your walls; roofs can stick out sideways from a wall.</li>

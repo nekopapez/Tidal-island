@@ -270,3 +270,7 @@ body.touch #log { top: 130px; font-size: 12px; }
   #buildBar .tip { display: block !important; width: 100%; text-align: center; max-width: none; }
   #buildBar .pill { font-size: 13px; padding: 5px 10px; }
 }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 8px; }
+.tab { border: 2px solid #fff4; background: #ffffff1a; color: #fff; border-radius: 10px; padding: 6px 10px; font-weight: bold; font-size: 13px; }
+.tab.on { background: #ffd43b; color: #222; border-color: #fff; }

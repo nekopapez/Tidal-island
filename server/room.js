@@ -1,7 +1,7 @@
 // One island = one Room. The server runs the whole simulation; browsers just draw it.
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
-  STASH_RANGE, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, TENT_RADIUS, TENT_BEDS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
+  STASH_RANGE, CART_CARRY, BACKPACK_SLOTS, FIELD_RADIUS, FIELD_HP, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, TENT_RADIUS, TENT_BEDS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
   MONSTERS, ISLAND_LIMIT, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
@@ -278,9 +278,9 @@ export class Room {
 
   // ---------------------------------------------------------------- inventory helpers
   carried(p) { return (p.inv.wood || 0) + (p.inv.stone || 0) + (p.inv.iron || 0); }
-  carryMax(p) { return p.tools.includes('wagon') ? WAGON_CARRY : BASE_CARRY; }
+  carryMax(p) { return p.tools.includes('cart') ? CART_CARRY : p.tools.includes('wagon') ? WAGON_CARRY : BASE_CARRY; }
   pouchCount(p) { let n = 0; for (const k in p.inv) if (ITEMS[k]?.kind === 'small') n += p.inv[k]; return n; }
-  pouchMax(p) { return p.tools.includes('pouch') ? POUCH_SLOTS : BASE_POUCH; }
+  pouchMax(p) { return p.tools.includes('backpack') ? BACKPACK_SLOTS : p.tools.includes('pouch') ? POUCH_SLOTS : BASE_POUCH; }
   // Give items to a player; returns how many did not fit
   give(p, item, amount) {
     const def = ITEMS[item];
@@ -404,8 +404,8 @@ export class Room {
       const def = NODE_TYPES[n.type];
       const tool = ITEMS[p.selected];
       if (def.tool === 'chop' && !tool?.chop) return this.msg('You need your Axe selected to chop trees.', 'warn', p.id);
-      if (def.tool === 'mine' && !tool?.mine) return this.msg(p.tools.includes('pickaxe') ? 'Select your Pickaxe to mine this.' : 'You need a Pickaxe to mine this. Craft one!', 'warn', p.id);
-      n.hp -= def.tool === 'any' ? 99 : 10;
+      if (def.tool === 'mine' && !tool?.mine) return this.msg(p.tools.some(t => ITEMS[t]?.mine) ? 'Select your Pickaxe to mine this.' : 'You need a Pickaxe to mine this. Craft one!', 'warn', p.id);
+      n.hp -= def.tool === 'any' ? 99 : 10 * (def.tool === 'chop' ? tool.chop : tool.mine);
       this.fx('chip', n.x, this.ground(n.x, n.z) + 1.5, n.z, { node: n.type });
       if (n.hp <= 0) this.harvestNode(n, p);
       else this.broadcast('node', { id: n.id, alive: true, shake: true });
@@ -512,6 +512,7 @@ export class Room {
       if (!this.pay(p, def.cost)) return this.msg(`Not enough materials for a ${def.name}. Needs ${costText(def.cost)}.`, 'warn', p.id);
       const id = this.id('b');
       const pl = { id, type: d.type, x, z, y: this.surfaceY(x, z), hp: def.hp };
+      if (d.type === 'campfire') pl.field = FIELD_HP;
       this.placed.set(id, pl);
       this.broadcast('placed', pl);
     }
@@ -634,6 +635,31 @@ export class Room {
         if (p.selected === 'bottle_empty' && !p.inv.bottle_empty) p.selected = 'bottle_salt';
         this.sendTo(p.id, 'gain', ['🌊 Filled with salt water. Boil it at a campfire!']);
         this.fx('splash', p.x, p.y, p.z);
+        this.sync(p);
+        return;
+      }
+      case 'feed_fire': {
+        const f = this.nearPlaced(p, 'campfire', 5);
+        if (!f) return;
+        if (f.field >= FIELD_HP) return this.msg('This force field is already at full power.', 'info', p.id);
+        if (!this.pay(p, { wood: 2 })) return this.msg('Feed the fire 2 kg of wood to power up its force field.', 'warn', p.id);
+        f.field = Math.min(FIELD_HP, f.field + 30);
+        this.broadcast('placed', f);
+        this.sendTo(p.id, 'gain', [`🔥 Force field powered up: ${f.field}/${FIELD_HP}`]);
+        this.sync(p);
+        return;
+      }
+      case 'repair': {
+        const b = this.blocks.get(d.key);
+        if (!b || b.type === BEDROCK || !p.tools.includes('hammer')) return;
+        if (dist2(p.x, p.z, cellCenter(b.i), cellCenter(b.j)) > 7 * 7) return this.msg('Get closer to repair that.', 'warn', p.id);
+        const def = BUILDABLES[b.type];
+        if (b.hp >= def.hp) return this.msg(`That ${def.name} is already as good as new.`, 'info', p.id);
+        const mat = Object.keys(def.cost)[0];
+        if (!this.pay(p, { [mat]: 1 })) return this.msg(`You need 1 ${ITEMS[mat].name} to repair this.`, 'warn', p.id);
+        b.hp = Math.min(def.hp, b.hp + def.hp * 0.4);
+        this.broadcast('block', b);
+        this.fx('sparkle', cellCenter(b.i), cellBase(b.i, b.j, this.seed) + b.l * CELL + 1, cellCenter(b.j));
         this.sync(p);
         return;
       }
@@ -771,7 +797,25 @@ export class Room {
       this.msg(`☀️ Day ${this.day}. ${daysLeft} days until tidal wave #${this.wavesSurvived + 1}.`, 'info');
     }
   }
+  // ------------------------------------------------ campfire force fields
+  fieldAt(x, z) {
+    for (const pl of this.placed.values()) if (pl.type === 'campfire' && pl.field > 0 && dist2(pl.x, pl.z, x, z) < FIELD_RADIUS * FIELD_RADIUS) return pl;
+    return null;
+  }
+  damageField(f, dmg) {
+    f.field = Math.max(0, f.field - dmg);
+    this.broadcast('placed', { ...f, fieldHit: true });
+    if (f.field <= 0) {
+      this.msg('💥 A campfire force field broke! It comes back at sunrise (or feed the fire wood to fix it).', 'danger');
+      this.fx('poof', f.x, f.y + 3, f.z, { big: true });
+    }
+  }
+  restoreFields() {
+    for (const pl of this.placed.values()) if (pl.type === 'campfire' && pl.field < FIELD_HP) { pl.field = FIELD_HP; this.broadcast('placed', pl); }
+  }
+
   onDawn() {
+    this.restoreFields();
     let n = 0;
     for (const m of [...this.monsters.values()]) {
       if (m.type === 'zombie' || m.type === 'gremlin' || m.type === 'dragon') { this.killMonster(m, null, true); n++; }
@@ -829,6 +873,8 @@ export class Room {
 
   hurtPlayer(p, dmg, src, quiet = false) {
     if (p.down || p.escaped) return;
+    const armor = Math.max(0, ...p.tools.map(t => ITEMS[t]?.armor || 0));
+    if (src !== 'wave') dmg *= 1 - armor;
     p.hp -= dmg;
     if (!quiet) this.sendTo(p.id, 'hurt', { dmg: Math.round(dmg), src });
     if (p.hp <= 0) this.knockOut(p, src);
@@ -876,6 +922,7 @@ export class Room {
         : want === 'forest' ? (h > 0.9 && !isBeach(x, z, this.seed) && !this.nearPeople(x, z, 35)) : h > 0.4;
       if (ok) {
         if (want !== 'water' && this.blockAt(toCell(x), toCell(z), 0)) continue;
+        if (this.fieldAt(x, z)) continue;
         return { x, z };
       }
     }
@@ -1070,7 +1117,12 @@ export class Room {
       const range = tgt?.block ? 1.9 : def.range + (tgt?.id ? 0 : 0);
       const speed = def.speed * (tgt ? 1 : 0.45) * (m.boss ? 1.2 : 1);
       if (d > 0.01) m.ry = Math.atan2(dx, dz);
-      if (tgt && d < range) {
+      const shield = !def.water && tgt ? this.fieldAt(tx, tz) : null;
+      const outside = shield && dist2(shield.x, shield.z, m.x, m.z) >= FIELD_RADIUS * FIELD_RADIUS;
+      if (tgt && d < range && outside) {
+        // can't reach through the force field: hit the field instead
+        if (this.time - m.attackAt > 1.2) { m.attackAt = this.time; this.damageField(shield, 1); }
+      } else if (tgt && d < range) {
         // attack
         if (this.time - m.attackAt > (m.boss ? 1.6 : 1.2)) {
           m.attackAt = this.time;
@@ -1081,7 +1133,16 @@ export class Room {
       } else if (d > 0.3) {
         const step = Math.min(d, speed * dt);
         const nx = m.x + dx / d * step, nz = m.z + dz / d * step;
-        if (def.water) {
+        const f = def.water ? null : this.fieldAt(nx, nz);
+        if (f && !this.fieldAt(m.x, m.z)) {
+          // bumped into a force field: smash at it (1 damage a hit) or wander off
+          if (tgt) { if (this.time - m.attackAt > 1.2) { m.attackAt = this.time; this.damageField(f, 1); } }
+          else m.wander = null;
+        } else if (f && this.fieldAt(m.x, m.z) === f && dist2(f.x, f.z, m.x, m.z) < (FIELD_RADIUS - 0.5) ** 2) {
+          // somehow inside (field came back on top of it): get pushed out
+          const ox = m.x - f.x, oz = m.z - f.z, ol = Math.hypot(ox, oz) || 1;
+          m.x += ox / ol * speed * dt * 1.5; m.z += oz / ol * speed * dt * 1.5;
+        } else if (def.water) {
           if (this.ground(nx, nz) < -1.0) { m.x = nx; m.z = nz; }
           else if (tgt && d < def.range + 4) { /* lunge distance handled by range */ }
           else m.wander = null;

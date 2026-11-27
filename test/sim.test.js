@@ -31,11 +31,12 @@ test('chopping a tree gives wood and leaves, carry limit spills to ground', () =
   assert.equal(tree.alive, false);
   assert.equal(p.inv.wood, 20);
   assert.equal(p.inv.leaves, 5);
+  p.inv.wood = 98;
   const tree2 = [...room.nodes.values()].find(n => n.type === 'small_tree' && n.alive);
   p.x = tree2.x + 1; p.z = tree2.z;
   for (let k = 0; k < 2; k++) { room.time += 1; room.handle('a', 'hit', { kind: 'node', id: tree2.id }); }
-  assert.equal(p.inv.wood, 20, 'hands are full');
-  assert.ok([...room.pickups.values()].some(pk => pk.item === 'wood' && pk.amount === 5));
+  assert.equal(p.inv.wood, 100, 'hands are full at 100 kg');
+  assert.ok([...room.pickups.values()].some(pk => pk.item === 'wood' && pk.amount === 3));
 });
 
 test('mining requires a pickaxe; crafting uses the stash', () => {
@@ -243,4 +244,45 @@ test('helpers walk to the tent in a storm; without a tent they get hurt', () => 
       assert.ok(minHp < 45, 'helpers got hurt without shelter: ' + minHp);
     }
   }
+});
+
+test('campfire force field keeps monsters out until 100 hits break it', () => {
+  const { room } = mkRoom({ speed: 'normal' });
+  const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
+  room.noSpawn = true;
+  a.y = room.ground(a.x, a.z);
+  a.inv = { wood: 5, rocks: 4 };
+  room.handle('a', 'build', { type: 'campfire', x: a.x + 1, z: a.z });
+  const fire = [...room.placed.values()].find(p => p.type === 'campfire');
+  assert.equal(fire.field, 100);
+  const z = room.spawnMonster('zombie', false, { x: a.x + 20, z: a.z });
+  z.hp = 99999;
+  let closest = 99;
+  for (let k = 0; k < 600; k++) { a.hp = a.food = a.water = 100; room.updateMonsters(0.1); room.time += 0.1; closest = Math.min(closest, Math.hypot(z.x - fire.x, z.z - fire.z)); }
+  assert.ok(closest > 7.5, 'zombie stayed outside the field: ' + closest.toFixed(2));
+  assert.ok(fire.field < 100 && fire.field > 0, 'zombie chipped the field 1 at a time: ' + fire.field);
+  assert.equal(a.hp, 100);
+  fire.field = 1;
+  for (let k = 0; k < 40; k++) { room.updateMonsters(0.1); room.time += 0.1; }
+  assert.equal(fire.field, 0, 'field broke');
+  room.restoreFields();
+  assert.equal(fire.field, 100, 'back at sunrise');
+});
+
+test('new crafting recipes, armor and faster tools work', () => {
+  const { room } = mkRoom();
+  const p = room.addPlayer('a', { name: 'G', look: {}, key: 'k1' });
+  p.x = room.base.x; p.z = room.base.z;
+  room.stash = { wood: 100, iron: 50, coal: 10, leaves: 50, stone: 20 };
+  room.handle('a', 'craft', { id: 'iron_axe' });
+  room.handle('a', 'craft', { id: 'iron_armor' });
+  room.handle('a', 'craft', { id: 'backpack' });
+  assert.ok(['iron_axe', 'iron_armor', 'backpack'].every(t => p.tools.includes(t)));
+  assert.equal(room.pouchMax(p), 200);
+  p.hp = 100; room.hurtPlayer(p, 20, 'zombie');
+  assert.equal(p.hp, 90, 'iron armor blocks half');
+  const tree = [...room.nodes.values()].find(n => n.type === 'big_tree' && n.alive);
+  p.x = tree.x + 1; p.z = tree.z; p.selected = 'iron_axe';
+  for (let k = 0; k < 2; k++) { room.time += 1; room.handle('a', 'hit', { kind: 'node', id: tree.id }); }
+  assert.equal(tree.alive, false, 'iron axe fells a big tree in 2 hits');
 });

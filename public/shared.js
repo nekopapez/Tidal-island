@@ -7,10 +7,14 @@ export const BEACH_T = 0.9;          // fraction of the radius where the beach s
 export const DAYS_PER_WAVE = 7;   // like the Roblox "7 days" survival games
 export const WAVES_TO_WIN = 5;
 export const NIGHT_START = 0.68;     // fraction of the day when night begins
-export const BASE_CARRY = 20;        // kg you can carry by hand
-export const WAGON_CARRY = 140;      // kg with a wagon
-export const BASE_POUCH = 10;        // small items without a pouch
-export const POUCH_SLOTS = 40;       // small items with a pouch
+export const BASE_CARRY = 100;       // kg you can carry by hand
+export const WAGON_CARRY = 250;      // kg with a wagon
+export const CART_CARRY = 500;       // kg with a big cart
+export const BASE_POUCH = 40;        // small items (leaves, rocks, food...) without a pouch
+export const POUCH_SLOTS = 100;      // with a pouch
+export const BACKPACK_SLOTS = 200;   // with a backpack
+export const FIELD_RADIUS = 8;       // campfire force field size
+export const FIELD_HP = 100;         // force field health; every monster hit takes 1
 export const STASH_RANGE = 30;       // crafting/building can use the team stash within this range
 export const MAX_PASSENGERS = 18;   // stone passengers around the crash
 export const CASTAWAYS = 8;          // friendly castaways living in the jungle
@@ -48,8 +52,24 @@ export const ITEMS = {
   bottle_salt: { name: 'Salt Water', kind: 'small', icon: '🌊', cooksTo: 'bottle_fresh', cookTime: 10 },
   bottle_fresh: { name: 'Fresh Water', kind: 'small', icon: '💧', water: 45 },
   bandage: { name: 'Leaf Bandage', kind: 'small', icon: '🩹', heal: 35 },
+  fruit_salad: { name: 'Fruit Salad', kind: 'small', icon: '🥗', food: 45, water: 10 },
+  herbal_medicine: { name: 'Herbal Medicine', kind: 'small', icon: '🧪', heal: 60 },
+  fish_stew: { name: 'Fish Stew', kind: 'small', icon: '🍲', food: 70, water: 20 },
+  energy_bar: { name: 'Jungle Energy Bar', kind: 'small', icon: '🍫', food: 30, heal: 10 },
   axe: { name: 'Axe', kind: 'tool', icon: '🪓', damage: 9, chop: 1 },
+  stone_axe: { name: 'Stone Axe', kind: 'tool', icon: '🪓', damage: 12, chop: 1.8 },
+  iron_axe: { name: 'Iron Axe', kind: 'tool', icon: '🪓', damage: 18, chop: 3 },
   pickaxe: { name: 'Pickaxe', kind: 'tool', icon: '⛏️', damage: 7, mine: 1 },
+  iron_pickaxe: { name: 'Iron Pickaxe', kind: 'tool', icon: '⛏️', damage: 12, mine: 2.5 },
+  spear: { name: 'Spear', kind: 'tool', icon: '🔱', damage: 13 },
+  hammer: { name: 'Repair Hammer', kind: 'tool', icon: '🔨', damage: 5 },
+  leaf_armor: { name: 'Leaf Armor', kind: 'tool', icon: '🥬', passive: true, armor: 0.15 },
+  wood_armor: { name: 'Wooden Armor', kind: 'tool', icon: '🛡️', passive: true, armor: 0.3 },
+  iron_armor: { name: 'Iron Armor', kind: 'tool', icon: '🦺', passive: true, armor: 0.5 },
+  shoes: { name: 'Running Shoes', kind: 'tool', icon: '👟', passive: true },
+  lantern: { name: 'Lantern', kind: 'tool', icon: '🏮', passive: true },
+  backpack: { name: 'Backpack', kind: 'tool', icon: '🎒', passive: true },
+  cart: { name: 'Big Cart', kind: 'tool', icon: '🛻', passive: true },
   stone_sword: { name: 'Stone Sword', kind: 'tool', icon: '🗡️', damage: 16 },
   iron_sword: { name: 'Iron Sword', kind: 'tool', icon: '⚔️', damage: 28 },
   fishing_rod: { name: 'Fishing Rod', kind: 'tool', icon: '🎣', damage: 2 },
@@ -59,15 +79,36 @@ export const ITEMS = {
 };
 
 // ---------- Crafting (tools and items) ----------
+export const RECIPE_TABS = { tools: '🪓 Tools', fight: '⚔️ Fight', gear: '🎒 Gear', food: '🍲 Food & Medicine' };
 export const RECIPES = [
-  { id: 'pickaxe', out: 'pickaxe', cost: { wood: 5, rocks: 3 }, desc: 'Mine boulders, coal and iron' },
-  { id: 'pouch', out: 'pouch', cost: { leaves: 8 }, desc: 'Carry 40 small items instead of 10' },
-  { id: 'wagon', out: 'wagon', cost: { wood: 15, rocks: 4 }, desc: 'Carry 140 kg instead of 20 kg' },
-  { id: 'bottle', out: 'bottle_empty', cost: { coconut: 1, wood: 1 }, desc: 'Fill it in the ocean, boil it at a campfire' },
-  { id: 'fishing_rod', out: 'fishing_rod', cost: { wood: 3, leaves: 4 }, desc: 'Catch fish from the shore' },
-  { id: 'stone_sword', out: 'stone_sword', cost: { wood: 3, stone: 8 }, desc: 'Fight monsters (16 damage)' },
-  { id: 'iron_sword', out: 'iron_sword', cost: { wood: 3, iron: 8, coal: 2 }, desc: 'Fight monsters (28 damage)' },
-  { id: 'bandage', out: 'bandage', cost: { leaves: 4 }, desc: 'Heals 35 health' },
+  // tools
+  { id: 'pickaxe', cat: 'tools', out: 'pickaxe', cost: { wood: 5, rocks: 3 }, desc: 'Mine big stones, coal and iron' },
+  { id: 'stone_axe', cat: 'tools', out: 'stone_axe', cost: { wood: 6, stone: 6 }, desc: 'Chops trees almost twice as fast' },
+  { id: 'iron_axe', cat: 'tools', out: 'iron_axe', cost: { wood: 6, iron: 8 }, desc: 'Chops trees 3x faster' },
+  { id: 'iron_pickaxe', cat: 'tools', out: 'iron_pickaxe', cost: { wood: 6, iron: 10, coal: 2 }, desc: 'Mines 2.5x faster' },
+  { id: 'hammer', cat: 'tools', out: 'hammer', cost: { wood: 4, stone: 4 }, desc: 'Click a damaged wall to repair it' },
+  { id: 'fishing_rod', cat: 'tools', out: 'fishing_rod', cost: { wood: 3, leaves: 4 }, desc: 'Catch fish in the ocean or streams' },
+  { id: 'bottle', cat: 'tools', out: 'bottle_empty', cost: { coconut: 1, wood: 1 }, desc: 'Fill with water (boil ocean water first)' },
+  // fighting
+  { id: 'spear', cat: 'fight', out: 'spear', cost: { wood: 4, rocks: 2 }, desc: 'Cheap weapon (13 damage)' },
+  { id: 'stone_sword', cat: 'fight', out: 'stone_sword', cost: { wood: 3, stone: 8 }, desc: 'Fight monsters (16 damage)' },
+  { id: 'iron_sword', cat: 'fight', out: 'iron_sword', cost: { wood: 3, iron: 8, coal: 2 }, desc: 'Fight monsters (28 damage)' },
+  { id: 'leaf_armor', cat: 'fight', out: 'leaf_armor', cost: { leaves: 20 }, desc: 'Take 15% less damage' },
+  { id: 'wood_armor', cat: 'fight', out: 'wood_armor', cost: { wood: 25, leaves: 6 }, desc: 'Take 30% less damage' },
+  { id: 'iron_armor', cat: 'fight', out: 'iron_armor', cost: { iron: 20, coal: 4 }, desc: 'Take 50% less damage' },
+  // gear
+  { id: 'pouch', cat: 'gear', out: 'pouch', cost: { leaves: 8 }, desc: 'Carry 100 small items instead of 40' },
+  { id: 'backpack', cat: 'gear', out: 'backpack', cost: { leaves: 20, wood: 10 }, desc: 'Carry 200 small items' },
+  { id: 'wagon', cat: 'gear', out: 'wagon', cost: { wood: 15, rocks: 4 }, desc: 'Carry 250 kg instead of 100 kg' },
+  { id: 'cart', cat: 'gear', out: 'cart', cost: { wood: 40, iron: 10 }, desc: 'Carry 500 kg' },
+  { id: 'shoes', cat: 'gear', out: 'shoes', cost: { leaves: 10, rocks: 2 }, desc: 'Run 25% faster' },
+  { id: 'lantern', cat: 'gear', out: 'lantern', cost: { iron: 3, coal: 3 }, desc: 'Bright light around you at night' },
+  // food & medicine
+  { id: 'bandage', cat: 'food', out: 'bandage', cost: { leaves: 4 }, desc: 'Heals 35 health' },
+  { id: 'herbal_medicine', cat: 'food', out: 'herbal_medicine', cost: { leaves: 6, berries: 2 }, desc: 'Heals 60 health' },
+  { id: 'fruit_salad', cat: 'food', out: 'fruit_salad', cost: { berries: 3, coconut: 1 }, desc: '+45 food, +10 water' },
+  { id: 'energy_bar', cat: 'food', out: 'energy_bar', cost: { berries: 4, leaves: 2 }, desc: '+30 food, +10 health' },
+  { id: 'fish_stew', cat: 'food', out: 'fish_stew', cost: { cooked_sardine: 2, leaves: 2 }, desc: '+70 food, +20 water' },
 ];
 
 // ---------- Building (placed in the world) ----------
@@ -75,7 +116,7 @@ export const BUILDABLES = {
   wood_block: { name: 'Wood Wall', icon: '🟫', cost: { wood: 4 }, hp: 100, block: true },
   stone_block: { name: 'Stone Wall', icon: '⬜', cost: { stone: 6 }, hp: 250, block: true },
   iron_block: { name: 'Iron Wall', icon: '🔳', cost: { iron: 5 }, hp: 500, block: true },
-  campfire: { name: 'Campfire', icon: '🔥', cost: { wood: 5, rocks: 4 }, hp: 60 },
+  campfire: { name: 'Campfire + Force Field', icon: '🔥', cost: { wood: 5, rocks: 4 }, hp: 60 },
   torch: { name: 'Torch', icon: '🕯️', cost: { wood: 1, coal: 1 }, hp: 20 },
   tent: { name: 'Tent', icon: '⛺', cost: { leaves: 10, wood: 6 }, hp: 80, shelter: true },
   thatch_roof: { name: 'Roof', icon: '🛖', cost: { leaves: 6, wood: 2 }, hp: 60, block: true, roof: true },

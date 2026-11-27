@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
@@ -244,14 +244,30 @@ function addMonster(id, type, boss) {
   return m;
 }
 
+const fieldGeo = new THREE.SphereGeometry(FIELD_RADIUS, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2);
 function addPlaced(p) {
-  const old = G.placed.get(p.id); if (old) scene.remove(old.model);
+  const old = G.placed.get(p.id);
+  if (old && p.type === 'campfire' && old.model.userData.dome) {
+    // just a force-field update: keep the model, change the dome
+    old.data = p;
+    if (p.fieldHit) { old.model.userData.hitT = 0.12; world.particles.burst(p.x + (Math.random() - 0.5) * 10, p.y + 3, p.z + (Math.random() - 0.5) * 10, '#9ff3ff', 6, 3, 0.4); }
+    return;
+  }
+  if (old) scene.remove(old.model);
   const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent() : makeCrate();
   model.position.set(p.x, p.y, p.z);
   if (p.type === 'tent') model.rotation.y = Math.atan2(G.base.x - p.x, G.base.z - p.z);
   if (p.type !== 'crate' && p.type !== 'tent') {
     const light = new THREE.PointLight(p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', 0, p.type === 'campfire' ? 18 : 12, 1.4);
     light.position.y = p.type === 'campfire' ? 1.2 : 2.2; model.add(light); model.userData.light = light;
+  }
+  if (p.type === 'campfire') {
+    const dome = new THREE.Mesh(fieldGeo, new THREE.MeshBasicMaterial({ color: '#7be3ff', transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+    const rim = new THREE.Mesh(new THREE.RingGeometry(FIELD_RADIUS - 0.15, FIELD_RADIUS, 48), new THREE.MeshBasicMaterial({ color: '#b5f5ff', transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
+    rim.rotation.x = -Math.PI / 2; rim.position.y = 0.15;
+    const bar = hpBar(2.4); bar.position.y = 3.2; bar.visible = false;
+    model.add(dome, rim, bar);
+    Object.assign(model.userData, { dome, rim, bar, hitT: 0 });
   }
   model.traverse(o => { o.userData.placedId = p.id; });
   scene.add(model);
@@ -535,11 +551,22 @@ function primaryAction() {
   if (sel === 'fishing_rod' && (G.me.fishing || nearWater() || nearRiver()) && !(t && t.kind === 'monster')) { G.send('interact', { kind: 'fish' }); L.swing = 1; return; }
   if (def && def.kind === 'small') return useSelected();
   if (sel === 'speedboat') return G.send('use', {});
+  if (sel === 'hammer') { L.swing = 1; const key = aimedBlock(); if (key) G.send('interact', { kind: 'repair', key }); else UI.log('Aim at one of your walls to repair it 🔨', 'warn'); return; }
   L.swing = 1;
   if (t && (t.kind === 'node' || t.kind === 'monster')) {
     L.ry = Math.atan2(t.x - L.x, t.z - L.z);
     G.send('hit', { kind: t.kind, id: t.obj.id });
   } else if (t && t.kind === 'chest') G.send('interact', { kind: 'chest', id: t.obj.data.id });
+}
+// which wall is under the mouse / crosshair (for the repair hammer)
+function aimedBlock() {
+  const ndc = isTouch ? new THREE.Vector2(0, 0) : new THREE.Vector2(mouse.x / innerWidth * 2 - 1, -(mouse.y / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const h = ray.intersectObjects(world.blockMeshList(), false)[0];
+  if (!h) return null;
+  const key = h.object.userData.keys[h.instanceId];
+  const b = world.blocks.get(key);
+  return b && b.type !== 'bedrock' && dist(cellCenter(b.i), cellCenter(b.j)) < 7.5 ? key : null;
 }
 function useSelected() {
   const sel = G.me?.selected; const def = ITEMS[sel];
@@ -559,6 +586,7 @@ function interact(which) {
     }
     if (t.kind === 'stash' || t.kind === 'crate') return UI.openPanel('stash');
     if (t.kind === 'campfire' && Object.keys(G.me.inv).some(k => ITEMS[k]?.cooksTo)) return G.send('interact', { kind: 'cook', item: G.me.selected });
+    if (t.kind === 'campfire' && (t.obj.data.field ?? FIELD_HP) < FIELD_HP) return G.send('interact', { kind: 'feed_fire' });
   }
   if (nearRiver()) {
     if (G.me.inv.bottle_empty) return G.send('interact', { kind: 'fill' });
@@ -598,7 +626,10 @@ function updatePrompt() {
           <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Revive as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Revive as 🛡️ Soldier</button>`;
       } else html = `${t.obj.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'} · <kbd>E</kbd> switch to ${t.obj.role === 'soldier' ? 'Worker' : 'Soldier'}`;
     } else if (t.kind === 'stash' || t.kind === 'crate') html = '<kbd>E</kbd> Open the 📦 Team Stash';
-    else if (t.kind === 'campfire') html = Object.keys(G.me?.inv || {}).some(k => ITEMS[k]?.cooksTo) ? '<kbd>E</kbd> Cook food / boil water 🔥' : '🔥 Campfire (bring raw fish, crab or salt water)';
+    else if (t.kind === 'campfire') {
+      const fld = t.obj.data.field ?? FIELD_HP;
+      html = Object.keys(G.me?.inv || {}).some(k => ITEMS[k]?.cooksTo) ? '<kbd>E</kbd> Cook food / boil water 🔥' : fld < FIELD_HP ? `🛡️ Force field ${fld}/${FIELD_HP} · <kbd>E</kbd> Feed the fire 2 kg wood (+30)` : `🔥 Campfire · 🛡️ Force field ${fld}/${FIELD_HP} keeps monsters out`;
+    }
   } else if (G.me && !G.buildMode && nearRiver()) {
     html = G.me.inv.bottle_empty ? '<kbd>E</kbd> Fill bottle with fresh stream water 💧' : '<kbd>E</kbd> Drink from the stream 💧';
     if (G.me.tools.includes('fishing_rod') && sel === 'fishing_rod') html += ` · ${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to fish 🎣`;
@@ -606,6 +637,11 @@ function updatePrompt() {
     if (G.me.tools.includes('speedboat') && !G.me.escaped) html = '<kbd>E</kbd> 🚤 Escape the island!';
     else if (G.me.inv.bottle_empty) html = '<kbd>E</kbd> Fill bottle with ocean water 🌊';
     else if (G.me.tools.includes('fishing_rod')) html = sel === 'fishing_rod' ? `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to cast your line 🎣` : '<kbd>E</kbd> Go fishing 🎣';
+  }
+  if (!html && sel === 'hammer' && !G.buildMode) {
+    const key = aimedBlock(), b = key && world.blocks.get(key);
+    if (b) { const max = BUILDABLES[b.type].hp; html = b.hp < max ? `🔨 ${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to repair ${BUILDABLES[b.type].name} (${Math.round(b.hp)}/${max})` : `🔨 ${BUILDABLES[b.type].name} is at full health`; }
+    else html = `🔨 Aim at a wall to repair it`;
   }
   if (isTouch) html = html.replace(/<kbd>(E|R|Click)<\/kbd>/g, (m, k) => k === 'E' ? '<kbd>E</kbd>' : '');
   if (pr.dataset.h !== html) {
@@ -712,7 +748,7 @@ function updateLocal(dt) {
   L.moving = ml > 0.1;
   const inWater = terrainHeight(L.x, L.z, G.seed) < -0.7 || isRiver(L.x, L.z, G.seed);
   L.sprint = keys.has('shift');
-  const speed = (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml);
+  const speed = (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml) * (G.me?.tools.includes('shoes') ? 1.25 : 1);
   if (L.moving) {
     mx /= ml; mz /= ml;
     const want = Math.atan2(mx, mz);
@@ -808,6 +844,18 @@ function frame() {
     const fl = p.model.userData.flame;
     if (fl) { fl.scale.setScalar(0.85 + Math.sin(elapsed * 17 + p.data.x) * 0.12 + Math.random() * 0.06); lights.push([dist(p.data.x, p.data.z), p.model.userData.light]); }
   }
+  for (const p of G.placed.values()) {
+    const u = p.model.userData;
+    if (!u.dome) continue;
+    const f = (p.data.field ?? FIELD_HP) / FIELD_HP, up = f > 0;
+    u.hitT = Math.max(0, (u.hitT || 0) - dt);
+    u.dome.visible = u.rim.visible = up;
+    const pulse = 0.5 + Math.sin(elapsed * 2.2) * 0.5;
+    u.dome.material.opacity = (world.isNight ? 0.2 : 0.09) + pulse * 0.04 + u.hitT * 0.8;
+    u.dome.material.color.set(u.hitT > 0.06 ? '#e3fbff' : f > 0.5 ? '#7be3ff' : f > 0.25 ? '#ffd43b' : '#ff6b6b');
+    u.dome.scale.setScalar(1 + u.hitT * 0.06);
+    u.bar.visible = up && f < 1; if (u.bar.visible) { u.bar.set(f); u.bar.quaternion.copy(camera.quaternion); }
+  }
   lights.sort((a, b) => a[0] - b[0]);
   lights.forEach(([d, l], idx) => { l.intensity = idx < 8 && d < 70 ? (world.isNight ? 2.2 : 0.6) : 0; });
   // floating numbers
@@ -820,6 +868,7 @@ function frame() {
   if (c) {
     const frac = (c.frac + 0) % 1;
     world.updateSky(frac, new THREE.Vector3(L.x, L.y, L.z), dt);
+    if (G.me?.tools.includes('lantern') && world.isNight) { world.playerLight.intensity = 4; world.playerLight.distance = 30; } else world.playerLight.distance = 14;
     world.updateWave(c.wave, dt, elapsed);
     world.setStorm(c.storm ? (c.storm.phase === 'raging' ? 1 : 0.35) : 0, new THREE.Vector3(L.x, L.y, L.z), dt);
     if (c.wave && world.waveS != null) {
