@@ -2,7 +2,7 @@
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
   STASH_RANGE, MAX_PASSENGERS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
-  MONSTERS, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, cellKey, toCell, cellCenter, cellBase,
+  MONSTERS, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
 const TICK = 0.1;
@@ -76,9 +76,9 @@ export class Room {
       let x, z, tries = 0;
       do {
         const a = crashAngle + Math.PI * (0.55 + c * 0.45) + (rng() - 0.5) * 0.4;
-        const r = 30 + rng() * 35;
+        const r = 28 + rng() * 42;
         x = Math.cos(a) * r; z = Math.sin(a) * r; tries++;
-      } while (tries < 30 && this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 40 * 40));
+      } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 40 * 40) || riverAt(x, z, this.seed).d < 16));
       const entrance = Math.atan2(-z, -x) + (rng() - 0.5); // roughly faces island center
       this.caves.push({ x, z, entrance });
       this.buildCave(x, z, entrance);
@@ -96,7 +96,7 @@ export class Room {
         const R2 = coastRadius(a, seed);
         const r = beach ? R2 * (0.86 + rng() * 0.12) : Math.sqrt(rng()) * R2 * 0.82;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
-        if (!blocked(x, z) && this.ground(x, z) > 0.2) return { x, z };
+        if (!blocked(x, z) && this.ground(x, z) > 0.2 && riverAt(x, z, seed).d > riverAt(x, z, seed).w + 2) return { x, z };
       }
       return null;
     };
@@ -116,7 +116,7 @@ export class Room {
     for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
       const p = { x: this.base.x + Math.cos(a) * r, z: this.base.z + Math.sin(a) * r };
-      if (this.ground(p.x, p.z) > 0.2 && !blocked(p.x, p.z, -6)) addNode(['small_tree', 'leaf_bush', 'rock', 'palm', 'bush', 'leaf_bush'][i % 6], p);
+      if (this.ground(p.x, p.z) > 0.2 && !blocked(p.x, p.z, -6) && riverAt(p.x, p.z, this.seed).d > 4) addNode(['small_tree', 'leaf_bush', 'rock', 'palm', 'bush', 'leaf_bush'][i % 6], p);
     }
     // ores inside caves
     for (const cv of this.caves) {
@@ -164,7 +164,7 @@ export class Room {
       const a = rng() * Math.PI * 2, R = coastRadius(a, this.seed);
       const r = washed ? R * (0.9 + rng() * 0.07) : Math.sqrt(rng()) * R * 0.8;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      if (this.ground(x, z) > 0.1 && !this.blockAt(toCell(x), toCell(z), 0)) p = { x, z };
+      if (this.ground(x, z) > 0.1 && !this.blockAt(toCell(x), toCell(z), 0) && !isRiver(x, z, this.seed)) p = { x, z };
     }
     if (!p) return;
     const loot = {};
@@ -543,8 +543,26 @@ export class Room {
     return false;
   }
 
+  nearRiver(p) {
+    for (const r of [0, 1.5, 3]) for (let a = 0; a < 8; a++) {
+      const ang = a / 8 * Math.PI * 2;
+      if (isRiver(p.x + Math.cos(ang) * r, p.z + Math.sin(ang) * r, this.seed)) return true;
+    }
+    return false;
+  }
+
   onInteract(p, d) {
     switch (d.kind) {
+      case 'drink': {
+        if (!this.nearRiver(p)) return this.msg('Find a stream to drink from.', 'warn', p.id);
+        if (this.time - (p.lastDrink || -9) < 0.8) return;
+        p.lastDrink = this.time;
+        p.water = Math.min(100, p.water + 20);
+        this.sendTo(p.id, 'gain', ['💧 Fresh stream water +20']);
+        this.fx('splash', p.x, p.y, p.z);
+        this.sync(p);
+        return;
+      }
       case 'chest': {
         const c = this.chests.get(d.id);
         if (!c || dist2(p.x, p.z, c.x, c.z) > 5 * 5) return;
@@ -584,7 +602,14 @@ export class Room {
       }
       case 'fill': {
         if (!p.inv.bottle_empty) return this.msg('You need an empty bottle. Craft one from a coconut!', 'warn', p.id);
-        if (!this.nearWater(p)) return this.msg('Walk to the edge of the ocean to fill your bottle.', 'warn', p.id);
+        if (this.nearRiver(p)) {
+          this.take(p, 'bottle_empty'); p.inv.bottle_fresh = (p.inv.bottle_fresh || 0) + 1;
+          if (p.selected === 'bottle_empty' && !p.inv.bottle_empty) p.selected = 'bottle_fresh';
+          this.sendTo(p.id, 'gain', ['💧 Filled with FRESH stream water! No boiling needed.']);
+          this.fx('splash', p.x, p.y, p.z); this.sync(p);
+          return;
+        }
+        if (!this.nearWater(p)) return this.msg('Walk to the ocean or a stream to fill your bottle.', 'warn', p.id);
         this.take(p, 'bottle_empty'); p.inv.bottle_salt = (p.inv.bottle_salt || 0) + 1;
         if (p.selected === 'bottle_empty' && !p.inv.bottle_empty) p.selected = 'bottle_salt';
         this.sendTo(p.id, 'gain', ['🌊 Filled with salt water. Boil it at a campfire!']);
@@ -611,7 +636,7 @@ export class Room {
         if (p.fishing) {
           if (p.fishing.state === 'bite') {
             const r = Math.random();
-            const fish = r < 0.08 ? 'golden_tuna' : r < 0.4 ? 'salmon' : 'sardine';
+            const fish = p.fishing.river ? (r < 0.45 ? 'salmon' : 'sardine') : r < 0.08 ? 'golden_tuna' : r < 0.4 ? 'salmon' : 'sardine';
             p.fishing = null;
             const left = this.give(p, fish, 1);
             if (left) { this.dropPickup(fish, 1, p.x, p.z); this.msg('Pouch full, the fish flopped on the ground!', 'warn', p.id); }
@@ -624,8 +649,9 @@ export class Room {
           this.sync(p);
           return;
         }
-        if (!this.nearWater(p)) return this.msg('Stand at the edge of the water to fish.', 'warn', p.id);
-        p.fishing = { state: 'wait', biteAt: this.time + 2.5 + Math.random() * 5 };
+        const river = !this.nearWater(p) && this.nearRiver(p);
+        if (!river && !this.nearWater(p)) return this.msg('Stand at the edge of the ocean or a stream to fish.', 'warn', p.id);
+        p.fishing = { state: 'wait', biteAt: this.time + 2.5 + Math.random() * 5, river };
         this.sync(p);
         return;
       }
@@ -1108,7 +1134,7 @@ export class Room {
       const node = this.nodes.get(t.node);
       if (!node || !node.alive) { n.task = null; return; }
       const dx = node.x - n.x, dz = node.z - n.z;
-      if (dx * dx + dz * dz > 1.8 * 1.8) { this.walk(n, node.x - Math.sign(dx) * 1.2, node.z - Math.sign(dz) * 1.2, 3.2, dt); return; }
+      if (dx * dx + dz * dz > 2.3 * 2.3) { this.walk(n, node.x - Math.sign(dx) * 1.2, node.z - Math.sign(dz) * 1.2, 3.2, dt); return; }
       n.busy = true; n.ry = Math.atan2(dx, dz);
       t.timer += dt;
       if (t.timer > 4) {

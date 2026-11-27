@@ -1,6 +1,6 @@
 // The island: terrain, ocean, sky, trees and rocks, building blocks, the tidal wave, particles.
 import * as THREE from 'three';
-import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32 } from '../shared.js';
+import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32, riverPaths, riverAt, baseHeight } from '../shared.js';
 import { mat, part, BLOCK_MATS, box } from './models.js';
 
 export class World {
@@ -11,6 +11,7 @@ export class World {
     this.buildLights();
     this.buildTerrain();
     this.buildOcean();
+    this.buildRivers();
     this.buildWave();
     this.particles = new Particles(scene);
     this.nodes = new Map();
@@ -43,7 +44,8 @@ export class World {
       this.scene.add(im);
       return im;
     };
-    const jungle = (x, z, y) => y > 0.95 && !isBeach(x, z, this.seed);
+    const dry = (x, z) => { const r = riverAt(x, z, this.seed); return r.d > r.w + 1.4; };
+    const jungle = (x, z, y) => y > 0.95 && !isBeach(x, z, this.seed) && dry(x, z);
     place(GEO.grass(), mat('#5f9f3a', { flatShading: true, side: THREE.DoubleSide }), 4500, jungle, [0.7, 1.4]);
     place(GEO.grass(), mat('#7fb24a', { flatShading: true, side: THREE.DoubleSide }), 1500, jungle, [0.5, 1.0]);
     place(GEO.fern(), mat('#3d8b3d', { flatShading: true, side: THREE.DoubleSide }), 700, jungle, [0.7, 1.3]);
@@ -122,7 +124,9 @@ export class World {
       const y = this.h(x, z);
       pos.setY(k, y);
       const n = Math.sin(x * 0.37) * Math.cos(z * 0.29) * 0.5 + 0.5;
-      if (y < -0.2) c.set('#d9c48b').lerp(new THREE.Color('#8fb9a8'), Math.min(1, -y / 5));
+      const rv = riverAt(x, z, this.seed);
+      if (rv.d < rv.w + 2.2 && y > -0.2 && baseHeight(x, z, this.seed) > 0.3) c.set(rv.d < rv.w + 0.9 ? '#8a8f6a' : '#7d6a45').lerp(new THREE.Color('#9a8a5a'), n * 0.4);
+      else if (y < -0.2) c.set('#d9c48b').lerp(new THREE.Color('#8fb9a8'), Math.min(1, -y / 5));
       else if (isBeach(x, z, this.seed) || y < 0.9) c.set('#f0dc9c').lerp(new THREE.Color('#e3c98a'), n);
       else c.set('#4f9a35').lerp(new THREE.Color('#2f7a2a'), n * 0.8);
       colors.push(c.r, c.g, c.b);
@@ -158,6 +162,53 @@ export class World {
     for (let k = 0; k <= 200; k++) { const a = k / 200 * Math.PI * 2; const R = coastRadius(a, this.seed); pts.push(new THREE.Vector3(Math.cos(a) * R, 0.06, Math.sin(a) * R)); }
     this.foam = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7 }));
     this.scene.add(this.foam);
+  }
+
+  // ---------- streams ----------
+  buildRivers() {
+    const tex = (() => {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = '#3f9fd8'; g.fillRect(0, 0, 64, 128);
+      for (let k = 0; k < 26; k++) { g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.3})`; g.fillRect(Math.random() * 60, Math.random() * 128, 2 + Math.random() * 8, 2 + Math.random() * 10); }
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    this.riverTex = tex;
+    const m = new THREE.MeshLambertMaterial({ map: tex, color: '#9fd6ff', transparent: true, opacity: 0.85, depthWrite: false });
+    for (const { pts } of riverPaths(this.seed)) {
+      const pos = [], uv = [], idx = [];
+      let dist = 0;
+      pts.forEach((p, k) => {
+        const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
+        let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        const w = p.w + 1.05, y = Math.max(baseHeight(p.x, p.z, this.seed) - 0.45, -0.05);
+        if (k) dist += Math.hypot(p.x - pts[k - 1].x, p.z - pts[k - 1].z);
+        pos.push(p.x - dz * w, y, p.z + dx * w, p.x + dz * w, y, p.z - dx * w);
+        uv.push(0, dist / 6, 1, dist / 6);
+        if (k) { const o = (k - 1) * 2; idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx); g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.renderOrder = 1;
+      this.scene.add(mesh);
+      // a few stepping stones and reeds along the banks
+      const rng = mulberry32(Math.round(pts[0].x * 100));
+      pts.forEach((p, k) => {
+        if (k % 9 === 4) {
+          const st = new THREE.Mesh(GEO.rock(0.45), mat('#8f8f88', { flatShading: true }));
+          st.position.set(p.x, baseHeight(p.x, p.z, this.seed) - 0.55, p.z); st.scale.set(1.3, 0.6, 1.1); st.castShadow = true; this.scene.add(st);
+        }
+        if (k % 3 === 0 && baseHeight(p.x, p.z, this.seed) > 0.8) {
+          const side = rng() < 0.5 ? -1 : 1, b = pts[Math.min(pts.length - 1, k + 1)];
+          let dx = b.x - p.x, dz = b.z - p.z; const l = Math.hypot(dx, dz) || 1;
+          const off = (p.w + 1.6) * side, rx = p.x - dz / l * off, rz = p.z + dx / l * off;
+          const reed = new THREE.Mesh(GEO.grass(), mat('#6f9a3a', { flatShading: true, side: THREE.DoubleSide }));
+          reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.4, 2.2, 1.4); this.scene.add(reed);
+        }
+      });
+    }
   }
 
   // ---------- the tidal wave ----------
@@ -412,6 +463,7 @@ export class World {
 
   update(dt, t) {
     this.oceanUniforms.uTime.value = t;
+    if (this.riverTex) this.riverTex.offset.y = -t * 0.35;
     this.ocean.position.y += (this.seaLevel - this.ocean.position.y) * Math.min(1, dt * 0.5);
     this.foam.position.y = this.ocean.position.y;
     this.foam.material.opacity = 0.5 + Math.sin(t * 2) * 0.2;

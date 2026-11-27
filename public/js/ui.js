@@ -1,5 +1,5 @@
 // HUD, menus, panels and the minimap.
-import { ITEMS, RECIPES, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight } from '../shared.js';
+import { ITEMS, RECIPES, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
 
 const $ = (s) => document.querySelector(s);
 let G = null;
@@ -195,7 +195,7 @@ export function helpHtml() {
   <li>✋ You can only carry <b>20 kg</b>. Drop it at the <b>📦 Team Stash</b> (press E) or craft a 🛒 Wagon (140 kg).</li>
   <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>
   <li>🗿 The other passengers were turned to stone. Revive them (20 kg wood, 8 leaves, 3 rocks, 1 coconut) as 🪓 <b>Workers</b> (gather for you) or 🛡️ <b>Soldiers</b> (guard your shelter).</li>
-  <li>🍗 Keep food and 💧 water up. Fish with a 🎣 rod, hunt 🦀 crabs, cook at a 🔥 campfire. Fill a bottle in the ocean and <b>boil it for 10 seconds</b> at a campfire for fresh water.</li>
+  <li>🍗 Keep food and 💧 water up. Fish with a 🎣 rod, hunt 🦀 crabs, cook at a 🔥 campfire. Fill a bottle in the ocean and <b>boil it for 10 seconds</b> at a campfire for fresh water, or find a <b>stream</b>: you can drink from it, fill bottles with fresh water, and fish there.</li>
   <li>🌙 At night zombies, gremlins and dragons come out. Gremlins love smashing walls! Sea serpents lurk near the shore.</li>
   <li>🧱 <b>Build</b> walls: wood (100 hp), stone (250 hp), iron (500 hp). The wave gets stronger and TALLER each time. The day before, you'll see which side it's coming from: build thick, tall walls on that side and stand behind them!</li>
   <li>💥 Broken walls turn into scraps you can pick up and reuse. Nothing resets: keep building!</li>
@@ -224,7 +224,8 @@ export function drawMinimap() {
     for (let px = 0; px < W; px += 2) for (let py = 0; py < W; py += 2) {
       const x = (px - W / 2) / (W / 2) * MAP_R, z = (py - W / 2) / (W / 2) * MAP_R;
       const h = terrainHeight(x, z, G.seed);
-      if (h > 0.9) m.fillStyle = h > 2.4 ? '#2b8a3e' : '#37b24d';
+      if (isRiver(x, z, G.seed)) m.fillStyle = '#4dabf7';
+      else if (h > 0.9) m.fillStyle = h > 2.4 ? '#2b8a3e' : '#37b24d';
       else if (h > -0.05) m.fillStyle = '#ffe8a3';
       else if (h > -3) m.fillStyle = '#4dabf7';
       else continue;

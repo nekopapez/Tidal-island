@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
@@ -499,6 +499,10 @@ function nearWater() {
   }
   return false;
 }
+function nearRiver() {
+  for (const r of [0, 1.5, 3]) for (let a = 0; a < 8; a++) { const ang = a / 8 * Math.PI * 2; if (isRiver(L.x + Math.cos(ang) * r, L.z + Math.sin(ang) * r, G.seed)) return true; }
+  return false;
+}
 function nearCampfire() { for (const p of G.placed.values()) if (p.data.type === 'campfire' && dist(p.data.x, p.data.z) < 4.5) return p; return null; }
 
 function primaryAction() {
@@ -507,7 +511,7 @@ function primaryAction() {
   const sel = G.me.selected;
   const def = ITEMS[sel];
   const t = G.target;
-  if (sel === 'fishing_rod' && (G.me.fishing || nearWater()) && !(t && t.kind === 'monster')) { G.send('interact', { kind: 'fish' }); L.swing = 1; return; }
+  if (sel === 'fishing_rod' && (G.me.fishing || nearWater() || nearRiver()) && !(t && t.kind === 'monster')) { G.send('interact', { kind: 'fish' }); L.swing = 1; return; }
   if (def && def.kind === 'small') return useSelected();
   if (sel === 'speedboat') return G.send('use', {});
   L.swing = 1;
@@ -533,6 +537,10 @@ function interact(which) {
     }
     if (t.kind === 'stash' || t.kind === 'crate') return UI.openPanel('stash');
     if (t.kind === 'campfire' && Object.keys(G.me.inv).some(k => ITEMS[k]?.cooksTo)) return G.send('interact', { kind: 'cook', item: G.me.selected });
+  }
+  if (nearRiver()) {
+    if (G.me.inv.bottle_empty) return G.send('interact', { kind: 'fill' });
+    return G.send('interact', { kind: 'drink' });
   }
   if (nearWater()) {
     if (G.me.tools.includes('speedboat') && !G.me.escaped) return G.send('interact', { kind: 'escape' });
@@ -565,6 +573,9 @@ function updatePrompt() {
       } else html = `${t.obj.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'} · <kbd>E</kbd> switch to ${t.obj.role === 'soldier' ? 'Worker' : 'Soldier'}`;
     } else if (t.kind === 'stash' || t.kind === 'crate') html = '<kbd>E</kbd> Open the 📦 Team Stash';
     else if (t.kind === 'campfire') html = Object.keys(G.me?.inv || {}).some(k => ITEMS[k]?.cooksTo) ? '<kbd>E</kbd> Cook food / boil water 🔥' : '🔥 Campfire (bring raw fish, crab or salt water)';
+  } else if (G.me && !G.buildMode && nearRiver()) {
+    html = G.me.inv.bottle_empty ? '<kbd>E</kbd> Fill bottle with fresh stream water 💧' : '<kbd>E</kbd> Drink from the stream 💧';
+    if (G.me.tools.includes('fishing_rod') && sel === 'fishing_rod') html += ` · ${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to fish 🎣`;
   } else if (G.me && nearWater() && !G.buildMode) {
     if (G.me.tools.includes('speedboat') && !G.me.escaped) html = '<kbd>E</kbd> 🚤 Escape the island!';
     else if (G.me.inv.bottle_empty) html = '<kbd>E</kbd> Fill bottle with ocean water 🌊';
@@ -672,7 +683,7 @@ function updateLocal(dt) {
   let mx = f.x * iz + rx * ix, mz = f.z * iz + rz * ix;
   const ml = Math.hypot(mx, mz);
   L.moving = ml > 0.1;
-  const inWater = terrainHeight(L.x, L.z, G.seed) < -0.7;
+  const inWater = terrainHeight(L.x, L.z, G.seed) < -0.7 || isRiver(L.x, L.z, G.seed);
   L.sprint = keys.has('shift');
   const speed = (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml);
   if (L.moving) {

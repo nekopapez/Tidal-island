@@ -139,8 +139,84 @@ export function coastRadius(theta, seed) {
 
 export const SEA_LEVEL = 0;
 
-// Ground height at (x, z). Beach ring around the edge, jungle hills in the middle.
+// ---------- Rivers ----------
+// A few small streams run from the middle of the island down to the sea.
+const riverCache = new Map();
+const RG = 2, RMIN = -170, RN = 170; // distance grid: 2-unit cells covering the island
+export function riverPaths(seed) {
+  return riverData(seed).paths;
+}
+function riverData(seed) {
+  let data = riverCache.get(seed);
+  if (data) return data;
+  const rng = mulberry32(seed ^ 0x51ee);
+  const crashAngle = mulberry32(seed ^ 0x5eed)() * Math.PI * 2; // same as the server's crash site
+  const paths = [];
+  for (const off of [1.75, 3.15, 4.55]) {
+    const a = crashAngle + off + (rng() - 0.5) * 0.35;
+    const r0 = 16 + rng() * 16, R = coastRadius(a, seed) + 10;
+    const ph = rng() * 6.28, amp = 4 + rng() * 4, freq = 5 + rng() * 3;
+    const pts = [];
+    const len = R - r0;
+    for (let r = r0; r <= R; r += 1.5) {
+      const s = (r - r0) / len;
+      const lateral = amp * Math.sin(s * freq + ph) * (0.4 + s * 0.6);
+      const th = a + lateral / r;
+      pts.push({ x: Math.cos(th) * r, z: Math.sin(th) * r, w: 0.75 + s * 1.05, s });
+    }
+    paths.push({ pts });
+  }
+  // distance from every grid cell to the closest stream
+  const dist = new Float32Array(RN * RN).fill(99), width = new Float32Array(RN * RN).fill(1);
+  for (const { pts } of paths) {
+    for (let k = 0; k < pts.length - 1; k++) {
+      const A = pts[k], B = pts[k + 1];
+      const i0 = Math.max(0, Math.floor((Math.min(A.x, B.x) - 8 - RMIN) / RG)), i1 = Math.min(RN - 1, Math.ceil((Math.max(A.x, B.x) + 8 - RMIN) / RG));
+      const j0 = Math.max(0, Math.floor((Math.min(A.z, B.z) - 8 - RMIN) / RG)), j1 = Math.min(RN - 1, Math.ceil((Math.max(A.z, B.z) + 8 - RMIN) / RG));
+      const dx = B.x - A.x, dz = B.z - A.z, L2 = dx * dx + dz * dz;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const px = RMIN + i * RG, pz = RMIN + j * RG;
+        let t = ((px - A.x) * dx + (pz - A.z) * dz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const d = Math.hypot(px - (A.x + dx * t), pz - (A.z + dz * t));
+        const idx = i * RN + j;
+        if (d < dist[idx]) { dist[idx] = d; width[idx] = A.w + (B.w - A.w) * t; }
+      }
+    }
+  }
+  data = { paths, dist, width };
+  riverCache.set(seed, data);
+  return data;
+}
+// { d: distance to the middle of the nearest stream, w: half-width of that stream }
+export function riverAt(x, z, seed) {
+  const D = riverData(seed);
+  const fx = (x - RMIN) / RG, fz = (z - RMIN) / RG;
+  const i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= RN - 1 || j >= RN - 1) return { d: 99, w: 1 };
+  const u = fx - i, v = fz - j, a = i * RN + j;
+  const lerp2 = (arr) => arr[a] * (1 - u) * (1 - v) + arr[a + RN] * u * (1 - v) + arr[a + 1] * (1 - u) * v + arr[a + RN + 1] * u * v;
+  return { d: lerp2(D.dist), w: lerp2(D.width) };
+}
+// standing in stream water (fresh water!)
+export function isRiver(x, z, seed) {
+  const r = riverAt(x, z, seed);
+  return r.d < r.w + 0.6 && baseHeight(x, z, seed) > 0.1;
+}
+
+// Ground height at (x, z), with the streams carved into it.
 export function terrainHeight(x, z, seed) {
+  const h = baseHeight(x, z, seed);
+  if (h < -0.5) return h;
+  const r = riverAt(x, z, seed);
+  const reach = r.w * 0.5 + 2.2;
+  if (r.d > r.w * 0.5 + reach) return h;
+  let k = 1 - Math.max(0, r.d - r.w * 0.5) / reach;
+  k = k * k * (3 - 2 * k);
+  return h - k * 1.15;
+}
+
+// Ground height before the streams are carved. Beach ring around the edge, jungle hills in the middle.
+export function baseHeight(x, z, seed) {
   const r = Math.hypot(x, z);
   const R = coastRadius(Math.atan2(z, x), seed);
   const t = r / R;
@@ -158,6 +234,7 @@ export function isBeach(x, z, seed) {
   const t = Math.hypot(x, z) / coastRadius(Math.atan2(z, x), seed);
   return t > 0.84 && t <= 1;
 }
+export function riverWaterY(x, z, seed) { return baseHeight(x, z, seed) - 0.45; }
 export function isLand(x, z, seed) {
   return terrainHeight(x, z, seed) > SEA_LEVEL + 0.05;
 }
