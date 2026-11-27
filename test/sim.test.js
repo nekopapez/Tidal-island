@@ -16,7 +16,8 @@ function run(room, seconds) { for (let t = 0; t < seconds; t += 0.1) room.tick(0
 test('world generates with resources, caves, passengers', () => {
   const { room } = mkRoom();
   assert.ok(room.nodes.size > 400);
-  assert.equal(room.passengers.length, 12);
+  assert.equal(room.passengers.filter(n => n.state === 'stone').length, 18);
+  assert.equal(room.passengers.filter(n => n.kind === 'castaway').length, 8);
   assert.equal(room.caves.length, 3);
   assert.ok([...room.blocks.values()].every(b => b.type === 'bedrock'));
 });
@@ -170,4 +171,50 @@ test('save and load round trip', () => {
   assert.equal(r2.saved.ka.inv.wood, 7);
   assert.ok(waveStats(5).force > waveStats(1).force);
   assert.ok(Number.isFinite(cellBase(1, 1, 5)) && cellCenter(0) === 1);
+});
+
+test('castaways join you when you bring them food', () => {
+  const { room } = mkRoom();
+  const p = room.addPlayer('a', { name: 'G', look: {}, key: 'k1' });
+  const c = room.passengers.find(n => n.kind === 'castaway');
+  p.x = c.x + 1; p.z = c.z;
+  room.handle('a', 'interact', { kind: 'recruit', id: c.id, role: 'soldier' });
+  assert.equal(c.state, 'castaway', 'no food yet');
+  p.inv = { berries: 4, coconut: 1 };
+  room.handle('a', 'interact', { kind: 'recruit', id: c.id, role: 'soldier' });
+  assert.equal(c.state, 'awake');
+  assert.equal(c.role, 'soldier');
+});
+
+test('roofs can hang over the side of a wall, and fall if the wall breaks', () => {
+  const { room } = mkRoom();
+  const p = room.addPlayer('a', { name: 'G', look: {}, key: 'k1' });
+  room.stash = { stone: 100, leaves: 100, wood: 100 };
+  p.x = room.base.x; p.z = room.base.z;
+  const i = toCell(p.x) + 2, j = toCell(p.z);
+  room.handle('a', 'build', { type: 'stone_block', i, j, l: 0 });
+  room.handle('a', 'build', { type: 'stone_block', i, j, l: 1 });
+  room.handle('a', 'build', { type: 'thatch_roof', i: i - 1, j, l: 1 });
+  room.handle('a', 'build', { type: 'thatch_roof', i: i - 3, j, l: 1 });
+  assert.ok(room.blocks.has(cellKey(i - 1, j, 1)), 'roof attached to wall');
+  assert.ok(!room.blocks.has(cellKey(i - 3, j, 1)), 'floating roof rejected');
+  assert.ok(room.covered(cellCenter(i - 1), cellCenter(j), cellBase(i - 1, j, room.seed)));
+  room.breakBlock(cellKey(i, j, 1), 'monster');
+  assert.ok(!room.blocks.has(cellKey(i - 1, j, 1)), 'roof fell when its wall broke');
+});
+
+test('storms hurt people outside but not under a roof', () => {
+  const { room } = mkRoom({ speed: 'normal' });
+  const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
+  const b = room.addPlayer('b', { name: 'B', look: {}, key: 'kb' });
+  room.noSpawn = true;
+  for (const p of [a, b]) p.y = room.ground(p.x, p.z);
+  b.x = a.x + 40; b.y = room.ground(b.x, b.z);
+  const i = toCell(a.x), j = toCell(a.z);
+  room.blocks.set(cellKey(i, j, 2), { i, j, l: 2, type: 'thatch_roof', hp: 60 });
+  room.nextStormAt = room.time + 1;
+  for (let k = 0; k < 200; k++) { a.x = cellCenter(i); a.z = cellCenter(j); a.food = b.food = a.water = b.water = 100; room.tick(0.1); }
+  assert.ok(room.storm, 'storm is raging');
+  assert.ok(a.hp >= 99, 'sheltered player is fine: ' + a.hp);
+  assert.ok(b.hp < 99 || b.down, 'exposed player got hurt: ' + b.hp);
 });

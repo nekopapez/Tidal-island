@@ -3,7 +3,33 @@ import { ITEMS, RECIPES, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, ST
 
 const $ = (s) => document.querySelector(s);
 let G = null;
-export function initUI(game) { G = game; bindPanelButtons(); }
+export function initUI(game) { G = game; bindPanelButtons(); setupDock(); }
+
+// ---------- collapsible HUD (tap an icon to show/hide each part) ----------
+const HUD_KEY = 'ti_hud';
+let hud = null, unread = 0;
+function setupDock() {
+  const phone = innerWidth < 760;
+  try { hud = JSON.parse(localStorage.getItem(HUD_KEY)); } catch { hud = null; }
+  if (!hud) hud = phone ? { stats: true, map: false, log: false, menu: false, miniClock: true } : { stats: true, map: true, log: true, menu: true, miniClock: false };
+  const apply = () => {
+    const g = $('#game');
+    for (const k of ['stats', 'map', 'log', 'menu']) g.classList.toggle('hide-' + k, !hud[k]);
+    g.classList.toggle('mini-clock', !!hud.miniClock);
+    document.querySelectorAll('#dock button').forEach(b => b.classList.toggle('on', !!hud[b.dataset.t]));
+    if (hud.log) { unread = 0; $('#dkBadge').hidden = true; }
+    try { localStorage.setItem(HUD_KEY, JSON.stringify(hud)); } catch { }
+  };
+  document.querySelectorAll('#dock button').forEach(b => {
+    b.onclick = (e) => { e.stopPropagation(); hud[b.dataset.t] = !hud[b.dataset.t]; apply(); };
+    for (const ev of ['mousedown', 'pointerdown', 'touchstart']) b.addEventListener(ev, e => e.stopPropagation(), { passive: true });
+  });
+  // tap the clock to shrink/grow it, tap the map to hide it
+  $('#clock').onclick = (e) => { e.stopPropagation(); hud.miniClock = !hud.miniClock; apply(); };
+  $('#minimap').onclick = (e) => { e.stopPropagation(); hud.map = false; apply(); };
+  for (const id of ['#clock', '#mapBox', '#dock']) for (const ev of ['mousedown', 'pointerdown', 'touchstart']) $(id).addEventListener(ev, e => e.stopPropagation(), { passive: true });
+  apply();
+}
 
 export function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
@@ -14,6 +40,7 @@ export function log(text, kind = 'info') {
   d.className = kind; d.textContent = text;
   box.appendChild(d);
   while (box.children.length > 7) box.firstChild.remove();
+  if (hud && !hud.log) { unread++; const bd = $('#dkBadge'); bd.hidden = false; bd.textContent = unread > 9 ? '9+' : unread; }
   setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 1000); }, kind === 'danger' ? 12000 : 8000);
 }
 export function gain(lines) {
@@ -43,11 +70,13 @@ export function renderStats(me) {
   if (!me) return;
   const set = (cls, v) => { const el = $(`#stats .${cls}`); el.querySelector('i').style.width = Math.max(0, v) + '%'; el.querySelector('b').textContent = Math.round(v); };
   set('hp', me.hp); set('food', me.food); set('water', me.water);
+  $('#dkHp').textContent = hud && !hud.stats ? Math.round(me.hp) : '';
   const c = $('#carryTxt'), p = $('#pouchTxt');
   c.textContent = `${me.carry >= me.carryMax ? '✋' : me.carryMax > 20 ? '🛒' : '✋'} ${me.carry}/${me.carryMax} kg`;
   c.className = me.carry >= me.carryMax ? 'full' : '';
   p.textContent = `👝 ${me.pouch}/${me.pouchMax}`;
   p.className = me.pouch >= me.pouchMax ? 'full' : '';
+  $('#exposed').hidden = !me.exposed;
   const prog = $('#progress');
   if (me.cooking) { prog.hidden = false; prog.querySelector('span').textContent = `🔥 Cooking ${ITEMS[me.cooking.item].name}...`; G.cookUntil = performance.now() + me.cooking.left * 1000; G.cookTotal = me.cooking.total; }
   else if (me.fishing) { prog.hidden = false; prog.querySelector('span').textContent = me.fishing === 'bite' ? '❗ BITE! CLICK NOW!' : '🎣 Waiting for a bite...'; prog.querySelector('i').style.width = me.fishing === 'bite' ? '100%' : '30%'; G.cookUntil = 0; }
@@ -66,6 +95,7 @@ export function renderClock(c) {
   const w = $('#waveTxt');
   const daysLeft = Math.ceil((c.nextWave - c.time) / c.daySeconds);
   if (c.wave) { w.textContent = '🌊🌊 TIDAL WAVE INCOMING! 🌊🌊'; w.className = 'danger'; }
+  else if (c.storm) { w.textContent = c.storm.phase === 'warning' ? `⛈️ Storm in ${c.storm.left}s! Get under a roof!` : `🌧️⚡ STORM! ${c.storm.left}s left · stay under a roof`; w.className = 'danger'; }
   else if (c.dir) {
     const secs = Math.max(0, Math.round(c.nextWave - c.time));
     w.textContent = `🌊 Wave #${c.waveNum} from the ${c.dir.name} in ${secs > 90 ? Math.ceil(secs / 60) + ' min' : secs + 's'}! Build walls on that side!`;
@@ -207,6 +237,8 @@ export function helpHtml() {
   <li>🪓 <b>Chop trees</b> with your axe: small tree = 5 kg wood, big tree = 20 kg. Palms give 🥥 coconuts. Berry bushes give 🫐 berries. <b>Leafy bushes</b> give 🍃 leaves (just walk up and click, no tool needed).</li>
   <li>✋ You can only carry <b>20 kg</b>. Drop it at the <b>📦 Team Stash</b> (press E) or craft a 🛒 Wagon (140 kg).</li>
   <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>
+  <li>🏝️ <b>Castaways</b> (yellow dots on the map) live alone in the jungle. Bring them 4 🫐 berries and 1 🥥 coconut and they'll join you as workers or soldiers!</li>
+  <li>⛈️ <b>Storms</b> roll in every couple of days. Freezing rain and lightning hurt anyone outside. Build a 🛖 <b>Roof</b> (leaves + wood) on top of your walls and get everyone under it! Roofs can stick out sideways from a wall.</li>
   <li>🗿 The other passengers were turned to stone. Revive them (20 kg wood, 8 leaves, 3 rocks, 1 coconut) as 🪓 <b>Workers</b> (gather for you) or 🛡️ <b>Soldiers</b> (guard your shelter).</li>
   <li>🍗 Keep food and 💧 water up. Fish with a 🎣 rod, hunt 🦀 crabs, cook at a 🔥 campfire. Fill a bottle in the ocean and <b>boil it for 10 seconds</b> at a campfire for fresh water, or find a <b>stream</b>: you can drink from it, fill bottles with fresh water, and fish there.</li>
   <li>🌙 At night zombies, gremlins and dragons come out. Gremlins love smashing walls! Sea serpents lurk near the shore.</li>
@@ -256,6 +288,7 @@ export function drawMinimap() {
   const [cx, cz] = toMap(G.crash.x, G.crash.z, W); ctx.font = '12px sans-serif'; ctx.fillText('✈️', cx - 7, cz + 5);
   for (const m of G.monsters.values()) dot(m.x, m.z, m.type === 'crab' ? '#e8590c' : '#e03131', m.boss ? 5 : 2.5);
   for (const n of G.npcs.values()) if (n.state === 'awake') dot(n.x, n.z, n.role === 'soldier' ? '#4263eb' : '#2f9e44', 2.5);
+  for (const n of G.npcs.values()) if (n.state === 'castaway') dot(n.x, n.z, '#ffd43b', 3);
   for (const p of G.players.values()) if (p.id !== G.you) dot(p.x, p.z, '#ffffff', 3.5);
   // me + view direction
   const [mx, mz] = toMap(G.L.x, G.L.z, W);

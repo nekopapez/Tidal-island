@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, DAYS_PER_WAVE, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
-  makeStashChest, makePlaneWreck, textSprite, emojiSprite, mat, BLOCK_MATS, box,
+  makeStashChest, makePlaneWreck, makeLeanTo, textSprite, emojiSprite, mat, BLOCK_MATS, box,
 } from './models.js';
 import * as UI from './ui.js';
-import { Intro } from './intro.js';
+import { Intro, Sound } from './intro.js';
 
 const $ = (s) => document.querySelector(s);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window && navigator.maxTouchPoints > 0;
@@ -143,7 +143,10 @@ function onInit(d) {
   for (const p of d.placed) addPlaced(p);
   for (const p of d.pickups) addPickup(p);
   for (const c of d.chests) addChest(c);
-  for (const n of d.passengers) updateNpc(n.id, n);
+  for (const n of d.passengers) {
+    updateNpc(n.id, n);
+    if (n.kind === 'castaway') { const camp = makeLeanTo(); camp.position.set(n.hx, terrainHeight(n.hx, n.hz, d.seed), n.hz); camp.rotation.y = Math.atan2(-n.hx, -n.hz); scene.add(camp); }
+  }
   for (const p of d.players) if (p.id !== d.you) addPlayer(p);
   const meP = d.players.find(p => p.id === d.you);
   L = { x: meP.x, y: meP.y, z: meP.z, vy: 0, ry: 0, onGround: true, swing: 0, moving: false, sprint: false };
@@ -212,7 +215,7 @@ function npcLook(id) {
 }
 function updateNpc(id, d) {
   let n = G.npcs.get(id);
-  if (!n) { n = { id, x: d.x, z: d.z, ry: d.ry, tx: d.x, tz: d.z, tr: d.ry }; G.npcs.set(id, n); }
+  if (!n) { n = { id, x: d.x, z: d.z, ry: d.ry, tx: d.x, tz: d.z, tr: d.ry, kind: d.kind || (id[0] === 'c' ? 'castaway' : 'passenger'), name: d.name }; G.npcs.set(id, n); }
   n.tx = d.x; n.tz = d.z; n.tr = d.ry; n.hp = d.hp; n.busy = d.busy; n.carrying = d.carrying;
   const key = d.state + ':' + d.role;
   if (n.key !== key) {
@@ -220,7 +223,8 @@ function updateNpc(id, d) {
     n.state = d.state; n.role = d.role; n.key = key;
     n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
     n.model.rotation.order = 'YXZ';
-    if (d.state !== 'stone') { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag(d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker', d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
+    if (d.state === 'castaway') n.model.add(nameTag(`🏝️ ${n.name || 'Castaway'}`, '#ffe066'));
+    else if (d.state !== 'stone') { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag((n.name ? n.name + ' · ' : '') + (d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'), d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
     n.model.position.set(n.x, terrainHeight(n.x, n.z, G.seed), n.z);
     n.model.rotation.y = n.ry;
     scene.add(n.model);
@@ -287,8 +291,15 @@ function bindNetwork() {
     if (p) { const s = textSprite(c.text, { size: 26, bg: 'rgba(255,255,255,0.9)', color: '#222' }); s.position.y = 4.4; p.model.add(s); setTimeout(() => p.model.remove(s), 5000); }
   });
   socket.on('gain', (lines) => UI.gain(lines));
+  socket.on('lightning', (l) => {
+    world.lightning(l.x, l.y, l.z);
+    const d = dist(l.x, l.z);
+    if (d < 60) shake = Math.max(shake, 0.5 * (1 - d / 60));
+    try { (G.sfx ||= new Sound()); setTimeout(() => G.sfx.thunder(), Math.min(1500, d * 8)); } catch { }
+  });
   socket.on('banner', (b) => {
     if (G.cinematic) return;
+    if (b.kind === 'storm') return UI.dayBanner('⛈️ STORM!', 'Lightning and freezing rain are coming. Get under a roof 🛖!', 'danger');
     if (b.kind === 'day') UI.dayBanner(`DAY ${b.day}`, b.daysLeft <= 1 ? '🌊 THE TIDAL WAVE HITS TONIGHT AT DAWN! 🌊' : b.daysLeft === DAYS_PER_WAVE ? `A new week begins · Tidal wave #${b.wave} in ${b.daysLeft} days` : `${b.daysLeft} days until tidal wave #${b.wave}`, b.daysLeft <= 1 ? 'danger' : 'day');
     else UI.dayBanner(`NIGHT ${b.day}`, b.dayOfWeek >= 5 ? '👹 The monsters are getting stronger...' : '🌙 Stay close to your shelter', 'night');
   });
@@ -495,7 +506,7 @@ function findTarget() {
     consider('monster', m, m.x, m.z, m.type === 'serpent' ? (m.boss ? 9 : 6.5) : m.type === 'dragon' ? 5 : 3.6, { bias: -1.5 });
   }
   for (const c of G.chests.values()) consider('chest', c, c.data.x, c.data.z, 3.4, { bias: -0.5 });
-  for (const n of G.npcs.values()) consider('npc', n, n.x, n.z, 3.4, { bias: 0.3 });
+  for (const n of G.npcs.values()) consider('npc', n, n.x, n.z, n.state === 'castaway' ? 4.2 : 3.4, { bias: n.state === 'castaway' ? -1.2 : 0.3 });
   for (const p of G.placed.values()) if (p.data.type !== 'torch') consider(p.data.type, p, p.data.x, p.data.z, 3.6, { bias: 0.4 });
   consider('stash', null, G.base.x, G.base.z, 4.2, { bias: 0.2 });
   return best;
@@ -540,6 +551,7 @@ function interact(which) {
   if (t) {
     if (t.kind === 'chest') return G.send('interact', { kind: 'chest', id: t.obj.data.id });
     if (t.kind === 'npc') {
+      if (t.obj.state === 'castaway') return G.send('interact', { kind: 'recruit', id: t.obj.id, role: which === 'alt' ? 'soldier' : 'worker' });
       if (t.obj.state === 'stone') return G.send('interact', { kind: 'revive', id: t.obj.id, role: which === 'alt' ? 'soldier' : 'worker' });
       return G.send('interact', { kind: 'role', id: t.obj.id });
     }
@@ -574,7 +586,11 @@ function updatePrompt() {
     } else if (t.kind === 'monster') { tgt = `⚔️ ${MONSTERS[t.obj.type].name}${t.obj.boss ? ' KING' : ''}`; html = `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to attack!`; }
     else if (t.kind === 'chest') html = `<kbd>E</kbd> Open ${t.obj.data.washed ? 'washed-up crate' : 'treasure chest'}`;
     else if (t.kind === 'npc') {
-      if (t.obj.state === 'stone') {
+      if (t.obj.state === 'castaway') {
+        const ok = UI.canAfford(RECRUIT_COST);
+        html = `🏝️ <b>${t.obj.name}</b>: "I've been alone here so long... bring me some food and I'll help you!"<br>Needs ${UI.costChips(RECRUIT_COST)}<br>
+          <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Join as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Join as 🛡️ Soldier</button>`;
+      } else if (t.obj.state === 'stone') {
         const ok = UI.canAfford(REVIVE_COST);
         html = `🗿 Stone passenger · Needs ${UI.costChips(REVIVE_COST)}<br>
           <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Revive as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Revive as 🛡️ Soldier</button>`;
@@ -802,6 +818,7 @@ function frame() {
     const frac = (c.frac + 0) % 1;
     world.updateSky(frac, new THREE.Vector3(L.x, L.y, L.z), dt);
     world.updateWave(c.wave, dt, elapsed);
+    world.setStorm(c.storm ? (c.storm.phase === 'raging' ? 1 : 0.35) : 0, new THREE.Vector3(L.x, L.y, L.z), dt);
     if (c.wave && world.waveS != null) {
       const p = L.x * c.wave.vx + L.z * c.wave.vz;
       const d = Math.abs(p - world.waveS);

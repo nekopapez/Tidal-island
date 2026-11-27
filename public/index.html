@@ -63,6 +63,12 @@
   <canvas id="c"></canvas>
   <div id="vignette"></div>
 
+  <div id="dock">
+    <button data-t="stats" title="Health, food and water">❤️<span id="dkHp"></span></button>
+    <button data-t="map" title="Map">🗺️</button>
+    <button data-t="log" title="Messages">💬<b id="dkBadge" hidden></b></button>
+    <button data-t="menu" title="Craft, build, bag, help, zoom">☰</button>
+  </div>
   <div id="stats">
     <div class="bar hp"><span>❤️</span><div><i></i></div><b></b></div>
     <div class="bar food"><span>🍗</span><div><i></i></div><b></b></div>
@@ -94,6 +100,7 @@
     <button data-panel="help" title="Help (H)">❓<small>Help</small></button>
   </div>
 
+  <div id="exposed" hidden>🌧️ You're out in the storm! Get under a roof 🛖</div>
   <div id="prompt"></div>
   <div id="target"></div>
   <div id="crosshair">+</div>

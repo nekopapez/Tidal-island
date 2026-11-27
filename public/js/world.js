@@ -436,20 +436,20 @@ export class World {
     const groups = {};
     for (const [key, b] of this.blocks) (groups[b.type] ||= []).push([key, b]);
     const m4 = new THREE.Matrix4(); const col = new THREE.Color();
-    const maxHp = { wood_block: 100, stone_block: 250, iron_block: 500 };
-    for (const type of ['wood_block', 'stone_block', 'iron_block', 'bedrock']) {
+    const maxHp = { wood_block: 100, stone_block: 250, iron_block: 500, thatch_roof: 60 };
+    for (const type of ['wood_block', 'stone_block', 'iron_block', 'thatch_roof', 'bedrock']) {
       const arr = groups[type] || [];
       let im = this.blockMeshes[type];
       if (!im || im.instanceMatrix.count < arr.length) {
         if (im) { this.scene.remove(im); im.dispose(); }
-        im = new THREE.InstancedMesh(box(CELL, CELL, CELL), BLOCK_MATS[type], Math.max(64, arr.length * 2));
+        im = new THREE.InstancedMesh(type === 'thatch_roof' ? box(CELL * 1.08, 0.45, CELL * 1.08) : box(CELL, CELL, CELL), BLOCK_MATS[type], Math.max(64, arr.length * 2));
         im.castShadow = true; im.receiveShadow = true; im.userData.blockType = type;
         im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(im.instanceMatrix.count * 3).fill(1), 3);
         this.blockMeshes[type] = im; this.scene.add(im);
       }
       im.userData.keys = [];
       arr.forEach(([key, b], k) => {
-        m4.makeTranslation(cellCenter(b.i), this.blockY(b) + CELL / 2, cellCenter(b.j));
+        m4.makeTranslation(cellCenter(b.i), this.blockY(b) + (type === 'thatch_roof' ? CELL - 0.22 : CELL / 2), cellCenter(b.j));
         im.setMatrixAt(k, m4);
         const frac = maxHp[type] ? Math.max(0, b.hp / maxHp[type]) : 1;
         col.setRGB(1, 1, 1).lerp(new THREE.Color('#6b4a3a'), (1 - frac) * 0.7);
@@ -495,6 +495,55 @@ export class World {
       }
     }
     return false;
+  }
+
+  // ---------- storms ----------
+  buildRain() {
+    const n = this.fast ? 1200 : 3000;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 6);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#b8cce0', transparent: true, opacity: 0.55 }));
+    this.rain.frustumCulled = false; this.rain.visible = false;
+    this.rainDrops = Array.from({ length: n }, () => ({ x: (Math.random() - 0.5) * 70, y: Math.random() * 40, z: (Math.random() - 0.5) * 70 }));
+    this.scene.add(this.rain);
+  }
+  setStorm(level, focus, dt) {
+    if (!this.rain) this.buildRain();
+    this.stormLevel = (this.stormLevel || 0) + ((level || 0) - (this.stormLevel || 0)) * Math.min(1, dt * 0.8);
+    const k = this.stormLevel;
+    if (k > 0.02) {
+      this.scene.background.lerp(new THREE.Color('#3a4250'), k * 0.75);
+      this.scene.fog.color.copy(this.scene.background);
+      this.scene.fog.far = 470 - k * 330; this.scene.fog.near = 110 - k * 90;
+      this.hemi.intensity *= 1 - k * 0.45; this.sun.intensity *= 1 - k * 0.7;
+    } else { this.scene.fog.far = 470; this.scene.fog.near = 110; }
+    this.rain.visible = k > 0.15;
+    if (this.rain.visible) {
+      const pos = this.rain.geometry.attributes.position.array;
+      this.rainDrops.forEach((d, i) => {
+        d.y -= dt * 38; d.x -= dt * 6;
+        if (d.y < -2) { d.y = 30 + Math.random() * 10; d.x = (Math.random() - 0.5) * 70; d.z = (Math.random() - 0.5) * 70; }
+        const x = focus.x + d.x, y = focus.y + d.y, z = focus.z + d.z;
+        pos.set([x, y, z, x + 0.25, y + 1.3, z], i * 6);
+      });
+      this.rain.geometry.attributes.position.needsUpdate = true;
+      this.rain.material.opacity = 0.55 * k;
+    }
+    if (this.flash > 0) { this.scene.background.lerp(new THREE.Color('#e8eeff'), this.flash * 0.6); this.hemi.intensity += this.flash * 2; this.flash -= dt * 4; }
+  }
+  lightning(x, y, z) {
+    const pts = [];
+    let px = x + (Math.random() - 0.5) * 6, pz = z + (Math.random() - 0.5) * 6;
+    for (let h = 90; h > y; h -= 6 + Math.random() * 6) { pts.push(new THREE.Vector3(px, h, pz)); px += (Math.random() - 0.5) * 5; pz += (Math.random() - 0.5) * 5; }
+    pts.push(new THREE.Vector3(x, y, z));
+    const bolt = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#f4f7ff', fog: false }));
+    const glow = new THREE.PointLight('#cfe0ff', 40, 60, 1.5); glow.position.set(x, y + 4, z);
+    this.scene.add(bolt, glow);
+    this.flash = 1;
+    this.particles.burst(x, y + 0.5, z, '#fff3b0', 30, 8, 0.7, 1.5);
+    this.particles.burst(x, y + 0.5, z, '#9ec5ff', 20, 6, 0.6);
+    setTimeout(() => { this.scene.remove(bolt, glow); bolt.geometry.dispose(); }, 220);
   }
 
   update(dt, t) {

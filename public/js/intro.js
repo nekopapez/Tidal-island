@@ -56,7 +56,7 @@ function makeCurseBeam() {
 }
 
 // ---------- tiny synth sound effects (no files needed) ----------
-class Sound {
+export class Sound {
   constructor() {
     try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { this.ctx = null; }
     if (!this.ctx) return;

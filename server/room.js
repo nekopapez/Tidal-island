@@ -1,7 +1,7 @@
 // One island = one Room. The server runs the whole simulation; browsers just draw it.
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
-  STASH_RANGE, MAX_PASSENGERS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
+  STASH_RANGE, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
   MONSTERS, ISLAND_LIMIT, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
@@ -135,6 +135,14 @@ export class Room {
       this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: 60, owner: null });
     }
 
+    // Friendly castaways living alone in the jungle
+    const NAMES = ['Sam', 'Maya', 'Leo', 'Ava', 'Kai', 'Zoe', 'Finn', 'Lily', 'Max', 'Ruby', 'Theo', 'Nia'];
+    for (let k = 0; k < CASTAWAYS; k++) {
+      let p = null;
+      for (let t = 0; t < 40 && !p; t++) { const q = randomLand(false); if (q && dist2(q.x, q.z, this.base.x, this.base.z) > 45 * 45) p = q; }
+      if (!p) continue;
+      this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: 60, owner: null });
+    }
     for (let k = 0; k < 18; k++) this.spawnChest(false);
     this.randomLand = randomLand;
   }
@@ -193,14 +201,14 @@ export class Room {
       nodes: [...this.nodes.values()], blocks: [...this.blocks.values()], placed: [...this.placed.values()],
       chests: [...this.chests.values()], passengers: this.passengers, stash: this.stash,
       saved: { ...this.saved, ...Object.fromEntries([...this.players.values()].map(p => [p.key, this.savePlayer(p)])) },
-      escaped: this.escaped,
+      escaped: this.escaped, nextStormAt: this.nextStormAt,
     };
   }
   load(s) {
     Object.assign(this, {
       seed: s.seed, speed: s.speed, daySeconds: s.daySeconds, time: s.time, wavesSurvived: s.wavesSurvived,
       wavesFaced: s.wavesFaced, nextId: s.nextId, crash: s.crash, base: s.base, spawn: s.spawn, caves: s.caves,
-      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [],
+      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [], nextStormAt: s.nextStormAt,
     });
     this.rng = mulberry32((this.seed ^ 0x5eed) + this.nextId);
     for (const n of s.nodes) this.nodes.set(n.id, n);
@@ -248,7 +256,7 @@ export class Room {
     return { inv: p.inv, tools: p.tools, selected: p.selected, hp: p.hp, food: p.food, water: p.water,
       carry: this.carried(p), carryMax: this.carryMax(p), pouch: this.pouchCount(p), pouchMax: this.pouchMax(p),
       cooking: p.cooking ? { item: p.cooking.item, left: p.cooking.until - this.time, total: p.cooking.total } : null,
-      fishing: p.fishing ? p.fishing.state : null, survived: p.survived, escaped: p.escaped, down: p.down };
+      fishing: p.fishing ? p.fishing.state : null, survived: p.survived, escaped: p.escaped, down: p.down, exposed: !!p.exposed };
   }
   sync(p) { this.sendTo(p.id, 'me', this.privateState(p)); }
 
@@ -266,7 +274,7 @@ export class Room {
       stash: this.stash, me: this.privateState(p), clock: this.clock(), escaped: this.escaped,
     };
   }
-  publicNpc(n) { return { id: n.id, x: n.x, z: n.z, ry: n.ry, state: n.state, role: n.role, hp: n.hp, carrying: !!n.carry }; }
+  publicNpc(n) { return { id: n.id, x: n.x, z: n.z, ry: n.ry, state: n.state, role: n.role, hp: n.hp, carrying: !!n.carry, kind: n.kind || 'passenger', name: n.name, hx: n.hx, hz: n.hz }; }
 
   // ---------------------------------------------------------------- inventory helpers
   carried(p) { return (p.inv.wood || 0) + (p.inv.stone || 0) + (p.inv.iron || 0); }
@@ -357,6 +365,7 @@ export class Room {
         if (d.stash) { for (const k in d.stash) this.stash[k] = (this.stash[k] || 0) + d.stash[k]; this.broadcast('stash', this.stash); }
         if (d.waves != null) { this.wavesSurvived = d.waves; this.wavesFaced = d.waves; }
         if (d.spawn) this.spawnMonster(d.spawn, !!d.boss, d.at);
+        if (d.storm) { this.storm = null; this.nextStormAt = this.time + 1; }
         if (d.clear) for (const m of [...this.monsters.values()]) this.killMonster(m, null, true);
         if (d.nospawn != null) this.noSpawn = !!d.nospawn;
         this.sync(p);
@@ -490,7 +499,7 @@ export class Room {
       const cx = cellCenter(i), cz = cellCenter(j);
       if (dist2(p.x, p.z, cx, cz) > 10 * 10) return this.msg('Too far away to build there.', 'warn', p.id);
       if (this.blockAt(i, j, l)) return;
-      if (l > 0 && !this.blockAt(i, j, l - 1)) return this.msg('Blocks need something under them.', 'warn', p.id);
+      if (l > 0 && !this.supported(i, j, l)) return this.msg('Blocks need something under them or right next to them.', 'warn', p.id);
       if (this.ground(cx, cz) < -0.6) return this.msg("You can't build in deep water.", 'warn', p.id);
       if (!this.pay(p, def.cost)) return this.msg(`Not enough materials for a ${def.name}. Needs ${costText(def.cost)}.`, 'warn', p.id);
       const b = { i, j, l, type: d.type, hp: def.hp, by: p.name };
@@ -589,6 +598,17 @@ export class Room {
         n.state = 'awake'; n.role = role; n.hp = 60; n.owner = p.name; n.task = null;
         this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z, { big: true });
         this.msg(`✨ ${p.name} revived a passenger as a ${role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'}!`, 'good');
+        this.sync(p);
+        return;
+      }
+      case 'recruit': {
+        const n = this.passengers.find(x => x.id === d.id);
+        if (!n || n.state !== 'castaway' || dist2(p.x, p.z, n.x, n.z) > 7 * 7) return;
+        const role = d.role === 'soldier' ? 'soldier' : 'worker';
+        if (!this.pay(p, RECRUIT_COST)) return this.msg(`${n.name} is hungry! Bring ${costText(RECRUIT_COST)} and they'll join you.`, 'warn', p.id);
+        n.state = 'awake'; n.role = role; n.hp = 60; n.owner = p.name; n.task = null;
+        this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z, { big: true });
+        this.msg(`🤝 ${n.name} the castaway joined ${p.name} as a ${role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'}!`, 'good');
         this.sync(p);
         return;
       }
@@ -712,6 +732,7 @@ export class Room {
     this.updateSpawning(dt);
     this.updateMonsters(dt);
     this.updateNpcs(dt);
+    this.updateStorm(dt);
     if (!this.wave && this.time >= this.nextWaveTime) this.startWave();
     if (this.wave) this.updateWave(dt);
     this.snapshot();
@@ -723,6 +744,7 @@ export class Room {
       waveNum: this.wavesSurvived + 1, survived: this.wavesSurvived, dir: this.waveDir, wave: this.wave
         ? { s: this.wave.s, vx: this.wave.vx, vz: this.wave.vz, height: this.wave.height, s0: this.wave.s0, s1: this.wave.s1 } : null,
       win: WAVES_TO_WIN,
+      storm: this.storm ? { phase: this.storm.phase, left: Math.round((this.storm.phase === 'warning' ? this.storm.start : this.storm.end) - this.time) } : null,
     };
   }
 
@@ -769,7 +791,7 @@ export class Room {
       p.food = Math.max(0, p.food - foodRate * dt);
       p.water = Math.max(0, p.water - waterRate * dt);
       if (p.food <= 0 || p.water <= 0) this.hurtPlayer(p, 1.2 * dt, null, true);
-      else if (p.food > 40 && p.water > 40 && p.hp < 100) p.hp = Math.min(100, p.hp + 0.6 * dt);
+      else if (p.food > 40 && p.water > 40 && p.hp < 100 && !p.exposed) p.hp = Math.min(100, p.hp + 0.6 * dt);
       if (p.cooking && this.time >= p.cooking.until) {
         const it = p.cooking.item; p.cooking = null;
         if (this.take(p, it)) {
@@ -814,7 +836,7 @@ export class Room {
   knockOut(p, why) {
     p.hp = 0; p.down = true; p.respawnAt = this.time + 5; p.cooking = null; p.fishing = null;
     for (const k of ['wood', 'stone', 'iron']) if (p.inv[k]) { this.dropPickup(k, p.inv[k], p.x, p.z, 2); delete p.inv[k]; }
-    const reason = why === 'wave' ? 'was swept away by the wave' : why === 'hunger' ? 'fainted from hunger' : why ? `was knocked out by a ${MONSTERS[why]?.name || why}` : 'fainted';
+    const reason = why === 'lightning' ? 'was struck by lightning' : why === 'storm' ? 'got too cold in the storm' : why === 'wave' ? 'was swept away by the wave' : why === 'hunger' ? 'fainted from hunger' : why ? `was knocked out by a ${MONSTERS[why]?.name || why}` : 'fainted';
     this.msg(`💫 ${p.name} ${reason}!`, 'warn');
     this.sendTo(p.id, 'down', { why: reason });
     this.sync(p);
@@ -837,7 +859,7 @@ export class Room {
       }
     }
     for (const n of this.passengers) {
-      if (n.downUntil && this.time >= n.downUntil) {
+      if (n.downUntil && this.time >= n.downUntil && n.state === 'stone') {
         n.downUntil = 0; n.state = 'awake'; n.hp = 60; n.task = null;
         this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z);
       }
@@ -979,10 +1001,29 @@ export class Room {
       const off = cause === 'wave' && this.wave ? 3 : 0;
       this.dropPickup(k, n, x + (this.wave?.vx || 0) * off, z + (this.wave?.vz || 0) * off, 2);
     }
-    if (fall) this.collapseColumn(b.i, b.j);
+    if (fall) this.settleAround(b.i, b.j);
   }
-  // blocks with nothing underneath fall down
+  supported(i, j, l) {
+    if (l === 0 || this.blockAt(i, j, l - 1)) return true;
+    return this.blockAt(i + 1, j, l) || this.blockAt(i - 1, j, l) || this.blockAt(i, j + 1, l) || this.blockAt(i, j - 1, l);
+  }
+  // after something breaks, blocks with no support (nothing under or beside them) fall down
+  settleAround(i, j) {
+    for (const [a, b] of [[i, j], [i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) this.collapseColumn(a, b);
+  }
   collapseColumn(i, j) {
+    for (let l = 1; l <= MAX_BLOCK_LEVEL; l++) {
+      const k = cellKey(i, j, l), b = this.blocks.get(k);
+      if (!b || b.type === BEDROCK || this.supported(i, j, l)) continue;
+      let to = l;
+      while (to > 0 && !this.blockAt(i, j, to - 1) && !(to < l && this.supported(i, j, to))) to--;
+      if (to === l) continue;
+      this.blocks.delete(k); b.l = to; this.blocks.set(cellKey(i, j, to), b);
+      this.broadcast('block', { key: k, removed: true, cause: 'fall' });
+      this.broadcast('block', b);
+    }
+  }
+  oldCollapseColumn(i, j) {
     let floor = 0;
     for (let l = 0; l <= MAX_BLOCK_LEVEL; l++) {
       const k = cellKey(i, j, l);
@@ -1083,7 +1124,7 @@ export class Room {
       n.hp = 0; n.state = 'stone'; n.downUntil = this.time + Math.min(this.daySeconds * 0.5, 150); n.task = null;
       if (n.carry) { for (const k in n.carry) this.dropPickup(k, n.carry[k], n.x, n.z); n.carry = null; }
       this.fx('poof', n.x, this.ground(n.x, n.z) + 1, n.z);
-      this.msg(`🗿 A ${n.role} was knocked out and turned back to stone for a while.`, 'warn');
+      this.msg(`🗿 ${n.name || 'A ' + n.role} was knocked out and is resting for a while.`, 'warn');
     }
   }
 
@@ -1101,10 +1142,24 @@ export class Room {
   }
   updateNpcs(dt) {
     if (!this._centerT || this.time > this._centerT) { this._center = this.shelterCenter(); this._centerT = this.time + 5; }
+    const sheltering = this.storm != null;
+    if (sheltering && (!this._spotsT || this.time > this._spotsT)) { this._spots = this.shelterSpots(); this._spotsT = this.time + 3; }
     for (const n of this.passengers) {
+      if (n.state === 'castaway') {
+        if (!n.wander || Math.random() < dt * 0.05) { const a = Math.random() * 6.28, r = Math.random() * 6; n.wander = { x: n.hx + Math.cos(a) * r, z: n.hz + Math.sin(a) * r }; }
+        this.walk(n, n.wander.x, n.wander.z, 1.2, dt); n.moved = true;
+        continue;
+      }
       if (n.state !== 'awake') continue;
       n.busy = false;
-      if (n.hp < 60) n.hp = Math.min(60, n.hp + dt * 0.5);
+      // run for cover when a storm comes
+      if (sheltering && this._spots?.length && !this.covered(n.x, n.z, this.ground(n.x, n.z))) {
+        let best = null, bd = Infinity;
+        for (const sp of this._spots) { const d = dist2(sp.x, sp.z, n.x, n.z); if (d < bd) { bd = d; best = sp; } }
+        if (best && bd < 120 * 120) { this.walk(n, best.x, best.z, 4.5, dt); n.moved = true; continue; }
+      }
+      if (sheltering && this.covered(n.x, n.z, this.ground(n.x, n.z))) { n.moved = true; continue; }
+      if (n.hp < 60 && !this.storm) n.hp = Math.min(60, n.hp + dt * 0.5);
       if (n.role === 'worker') this.workerAI(n, dt);
       else this.soldierAI(n, dt);
       n.moved = true;
@@ -1182,6 +1237,75 @@ export class Room {
     if (this.ground(px, pz) > 0) this.walk(n, px, pz, 2.2, dt);
   }
 
+  // ------------------------------------------------ storms
+  // Is there a roof (any block) somewhere above this spot?
+  covered(x, z, y) {
+    const i = toCell(x), j = toCell(z);
+    const L = Math.max(0, Math.floor((y - cellBase(i, j, this.seed) + 0.2) / CELL));
+    for (let l = L + 1; l <= L + 6; l++) if (this.blocks.has(cellKey(i, j, l))) return true;
+    return false;
+  }
+  // Spots under a roof where helpers can wait out a storm
+  shelterSpots() {
+    const spots = [], seen = new Set();
+    for (const b of this.blocks.values()) {
+      if (b.l < 1) continue;
+      const ck = b.i + ',' + b.j;
+      if (seen.has(ck) || this.blockAt(b.i, b.j, 0)) continue;
+      seen.add(ck);
+      spots.push({ x: cellCenter(b.i), z: cellCenter(b.j) });
+    }
+    return spots;
+  }
+  updateStorm(dt) {
+    if (this.nextStormAt == null) this.nextStormAt = this.daySeconds * (1.1 + this.rng() * 0.6);
+    const warnTime = Math.min(25, this.daySeconds * 0.2);
+    if (!this.storm && this.time >= this.nextStormAt - warnTime) {
+      const dur = Math.max(35, this.daySeconds * 0.3);
+      this.storm = { phase: 'warning', start: this.nextStormAt, end: this.nextStormAt + dur, strikeAt: this.nextStormAt + 2 };
+      this.msg('⛈️ A big STORM is coming! Get under a roof 🛖 and bring your helpers inside!', 'danger');
+      this.broadcast('banner', { kind: 'storm' });
+    }
+    const st = this.storm;
+    if (!st) return;
+    if (st.phase === 'warning' && this.time >= st.start) { st.phase = 'raging'; this.msg('🌧️⚡ The storm is here! Stay under a roof!', 'danger'); }
+    if (st.phase !== 'raging') return;
+    // cold rain hurts anyone left outside
+    const exposed = [];
+    for (const p of this.players.values()) {
+      if (p.down || p.escaped) continue;
+      p.exposed = !this.covered(p.x, p.z, p.y);
+      if (p.exposed) { exposed.push(p); this.hurtPlayer(p, 0.55 * dt, 'storm', true); }
+    }
+    for (const n of this.passengers) {
+      if (n.state !== 'awake') continue;
+      if (!this.covered(n.x, n.z, this.ground(n.x, n.z))) { exposed.push(n); this.hurtNpc(n, 0.45 * dt); }
+    }
+    // lightning
+    if (this.time >= st.strikeAt) {
+      st.strikeAt = this.time + 3 + Math.random() * 3.5;
+      const players = [...this.players.values()].filter(p => !p.down && !p.escaped);
+      let x, z;
+      if (exposed.length && Math.random() < 0.45) { const t = exposed[Math.floor(Math.random() * exposed.length)]; x = t.x + (Math.random() - 0.5) * 3; z = t.z + (Math.random() - 0.5) * 3; }
+      else if (players.length) { const t = players[Math.floor(Math.random() * players.length)]; const a = Math.random() * 6.28, r = 8 + Math.random() * 30; x = t.x + Math.cos(a) * r; z = t.z + Math.sin(a) * r; }
+      else return;
+      let y = this.surfaceY(x, z);
+      // lightning loves tall trees: it knocks them down into firewood
+      for (const n of this.nodes.values()) {
+        if (n.alive && (n.type === 'big_tree' || n.type === 'palm') && dist2(n.x, n.z, x, z) < 4 * 4) { x = n.x; z = n.z; y = this.ground(x, z) + 8; this.harvestNode(n, null); break; }
+      }
+      this.broadcast('lightning', { x, y, z });
+      for (const p of players) if (dist2(p.x, p.z, x, z) < 3 * 3 && !this.covered(p.x, p.z, p.y)) this.hurtPlayer(p, 22, 'lightning');
+      for (const n of this.passengers) if (n.state === 'awake' && dist2(n.x, n.z, x, z) < 3 * 3 && !this.covered(n.x, n.z, this.ground(n.x, n.z))) this.hurtNpc(n, 45);
+    }
+    if (this.time >= st.end) {
+      this.storm = null;
+      for (const p of this.players.values()) p.exposed = false;
+      this.nextStormAt = this.time + this.daySeconds * (1.2 + this.rng() * 0.9);
+      this.msg('🌤️ The storm has passed.', 'good');
+    }
+  }
+
   // ------------------------------------------------ tidal wave
   startWave() {
     const n = this.wavesSurvived + 1;
@@ -1227,7 +1351,7 @@ export class Room {
         if (hp > f[l]) { b.hp -= f[l]; f[l] = 0; this.broadcast('block', { ...b, hit: true }); }
         else { f[l] -= hp; this.breakBlock(key, 'wave', false); }
       }
-      this.collapseColumn(c.i, c.j);
+      this.settleAround(c.i, c.j);
       // water spills over the top of short walls
       for (let l = w.height - 2; l >= 0; l--) f[l] = Math.max(f[l], f[l + 1] * 0.6);
     }

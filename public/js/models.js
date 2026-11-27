@@ -94,6 +94,12 @@ export const BLOCK_MATS = {
     for (const [x, y] of [[8, 8], [56, 8], [8, 56], [56, 56], [32, 8], [32, 56], [8, 32], [56, 32]]) { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }
     g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(14, 14, 36, 4);
   }) }),
+  thatch_roof: new THREE.MeshLambertMaterial({ map: canvasTex((g, s) => {
+    g.fillStyle = '#c9a54e'; g.fillRect(0, 0, s, s);
+    for (let k = 0; k < 90; k++) { g.strokeStyle = `hsl(${40 + Math.random() * 12},${45 + Math.random() * 20}%,${35 + Math.random() * 25}%)`; g.lineWidth = 1 + Math.random() * 2;
+      const x = Math.random() * s; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (Math.random() - 0.5) * 8, s); g.stroke(); }
+    g.fillStyle = 'rgba(80,60,20,0.35)'; for (let y = 0; y < s; y += 16) g.fillRect(0, y, s, 3);
+  }) }),
   bedrock: new THREE.MeshLambertMaterial({ map: canvasTex((g, s) => {
     g.fillStyle = '#4a4744'; g.fillRect(0, 0, s, s);
     for (let k = 0; k < 40; k++) { g.fillStyle = `hsl(30,5%,${18 + Math.random() * 20}%)`; g.fillRect(Math.random() * s, Math.random() * s, 6 + Math.random() * 10, 4 + Math.random() * 8); }
@@ -346,6 +352,19 @@ export function makeStashChest() {
   const m = new THREE.Mesh(box(2.6, 1.5, 1.6), CRATE_MAT); m.position.y = 0.75; m.castShadow = true; g.add(m);
   g.add(part(2.7, 0.15, 1.7, '#e0b030', 0, 1.5, 0));
   const label = textSprite('📦 Team Stash', { size: 26 }); label.position.y = 2.6; g.add(label);
+  return g;
+}
+
+// a castaway's little lean-to camp
+export function makeLeanTo() {
+  const g = new THREE.Group();
+  const stick = '#7a5230', leaf = '#4f8f3a';
+  for (const x of [-1.2, 1.2]) { const p1 = part(0.15, 2.4, 0.15, stick, x, 1.1, 0.6); p1.rotation.x = -0.45; g.add(p1); }
+  g.add(part(2.8, 0.12, 0.12, stick, 0, 2.15, 0.1));
+  const roof = part(3.0, 0.1, 2.4, leaf, 0, 1.2, -0.35); roof.rotation.x = -0.95; g.add(roof);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; g.add(part(0.3, 0.25, 0.3, '#7d7d7d', 0.0 + Math.cos(a) * 0.55, 0.12, 2.0 + Math.sin(a) * 0.55)); }
+  g.add(part(0.9, 0.12, 0.12, '#5a3a1a', 0, 0.15, 2.0), part(0.12, 0.12, 0.9, '#5a3a1a', 0, 0.15, 2.0));
+  const sign = textSprite('🏝️ Castaway camp', { size: 24 }); sign.position.y = 3.2; g.add(sign);
   return g;
 }
 

@@ -218,3 +218,39 @@ body.touch #log { top: 130px; font-size: 12px; }
 #dayBanner.day h1 { color: #ffe066; } #dayBanner.night h1 { color: #91a7ff; } #dayBanner.danger h1 { color: #ff8787; }
 #game.cinema #dayBanner { display: none; }
 @media (max-width: 760px) { #week i { width: 18px; height: 16px; line-height: 16px; font-size: 10px; } }
+
+#exposed { position: fixed; left: 50%; top: 150px; transform: translateX(-50%); background: #c92a2acc; padding: 6px 14px; border-radius: 12px; font-weight: bold; animation: pulse 0.9s infinite; pointer-events: none; z-index: 12; }
+
+/* ---------- collapsible HUD ---------- */
+#dock { position: fixed; left: 12px; top: 10px; display: flex; gap: 5px; z-index: 15; }
+#dock button { position: relative; height: 34px; min-width: 38px; padding: 0 7px; border-radius: 10px; border: 2px solid #fff6; background: #0009; color: #fff; font-size: 17px; display: flex; align-items: center; gap: 3px; }
+#dock button.on { border-color: #ffd43b; background: #f59f0055; }
+#dock button span { font-size: 13px; font-weight: bold; }
+#dock b { position: absolute; right: -6px; top: -6px; background: #e03131; color: #fff; font-size: 11px; border-radius: 9px; padding: 1px 5px; }
+#stats { top: 52px !important; }
+#log { top: 190px; }
+#clock { pointer-events: auto; cursor: pointer; }
+#game.hide-stats #stats, #game.hide-map #mapBox, #game.hide-log #log, #game.hide-menu #sideBtns, #game.hide-menu #zoomBtns { display: none !important; }
+#game.mini-clock #waveTxt, #game.mini-clock #week, #game.mini-clock .daybar { display: none; }
+#game.mini-clock #clock { padding: 3px 12px; min-width: 0; }
+#game.cinema #dock, #game.cinema #exposed { display: none !important; }
+@media (max-width: 760px) {
+  #dock { left: 6px; top: 6px; gap: 4px; }
+  #dock button { height: 32px; min-width: 34px; font-size: 15px; padding: 0 5px; }
+  #stats { top: 44px !important; }
+  #log { top: 120px !important; }
+  #clock { top: 6px !important; bottom: auto !important; left: auto !important; right: 6px; transform: none !important; }
+  #mapBox { top: 44px; }
+  #game:not(.hide-map) #clock { right: 110px; }
+  #gains div { font-size: 13px; }
+  #sideBtns { top: auto !important; bottom: 235px; }
+  #zoomBtns { top: auto !important; bottom: 205px; flex-direction: row; right: 60px !important; }
+  #exposed { top: 90px; font-size: 13px; }
+}
+
+@media (max-width: 760px) {
+  #zoomBtns { left: 6px; right: auto !important; top: 175px !important; bottom: auto !important; flex-direction: column; }
+  #game.hide-stats #zoomBtns { top: 50px !important; }
+  #sideBtns { bottom: 290px !important; }
+  #exposed { top: 38% !important; }
+}

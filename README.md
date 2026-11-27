@@ -6,6 +6,9 @@ Your plane crashed on a cursed island. Chop trees, mine caves, revive the stone 
 fight zombies, gremlins, dragons, rock crabs and sea serpents, and build a shelter strong enough to survive a
 tidal wave every 7 days (like the Roblox "7 days" survival games: a big DAY banner every morning, a 7-day tracker, and nights that get harder as the week goes on). Survive 5 waves and a speedboat appears so you can escape.
 
+Extra helpers: 18 stone passengers plus 8 castaways living in jungle camps (bring them 4 berries + 1 coconut to recruit them).
+Storms with freezing rain and lightning roll in every couple of days and hurt anyone not under a roof.
+
 ## Play
 Open the site, pick a name and outfit, type an island code, and press Play. Friends who type the same code join the same island.
 

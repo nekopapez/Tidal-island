@@ -12,12 +12,14 @@ export const WAGON_CARRY = 140;      // kg with a wagon
 export const BASE_POUCH = 10;        // small items without a pouch
 export const POUCH_SLOTS = 40;       // small items with a pouch
 export const STASH_RANGE = 30;       // crafting/building can use the team stash within this range
-export const MAX_PASSENGERS = 12;
+export const MAX_PASSENGERS = 18;   // stone passengers around the crash
+export const CASTAWAYS = 8;          // friendly castaways living in the jungle
+export const RECRUIT_COST = { berries: 4, coconut: 1 };
 
 export const SPEEDS = {
-  relaxed: { label: 'Relaxed (8 min days)', daySeconds: 480 },
-  normal: { label: 'Normal (5 min days)', daySeconds: 300 },
-  fast: { label: 'Fast (2 min days)', daySeconds: 120 },
+  normal: { label: 'Normal (2½ min days, wave every ~17 min)', daySeconds: 150 },
+  relaxed: { label: 'Relaxed (4 min days)', daySeconds: 240 },
+  fast: { label: 'Fast (1½ min days, wave every ~10 min)', daySeconds: 90 },
   turbo: { label: 'Turbo (40 sec days)', daySeconds: 40 },
 };
 
@@ -73,6 +75,7 @@ export const BUILDABLES = {
   iron_block: { name: 'Iron Wall', icon: '🔳', cost: { iron: 5 }, hp: 500, block: true },
   campfire: { name: 'Campfire', icon: '🔥', cost: { wood: 5, rocks: 4 }, hp: 60 },
   torch: { name: 'Torch', icon: '🕯️', cost: { wood: 1, coal: 1 }, hp: 20 },
+  thatch_roof: { name: 'Roof', icon: '🛖', cost: { leaves: 6, wood: 2 }, hp: 60, block: true, roof: true },
   crate: { name: 'Stash Crate', icon: '📦', cost: { wood: 10 }, hp: 120 },
 };
 // When a block breaks it drops roughly half its materials back as scraps.
