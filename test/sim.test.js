@@ -18,7 +18,7 @@ test('world generates with resources, caves, passengers', () => {
   assert.ok(room.nodes.size > 400);
   assert.equal(room.passengers.filter(n => n.state === 'stone').length, 18);
   assert.equal(room.passengers.filter(n => n.kind === 'castaway').length, 8);
-  assert.equal(room.caves.length, 3);
+  assert.equal(room.caves.length, 4);
   assert.ok([...room.blocks.values()].every(b => b.type === 'bedrock'));
 });
 
@@ -127,7 +127,7 @@ test('surviving 5 waves gives a speedboat and escaping wins', () => {
   assert.ok(a.tools.includes('speedboat'));
   // walk to the water
   const ang = room.crash.angle;
-  for (let r = 120; r < 230; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
+  for (let r = 160; r < 300; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
   room.handle('a', 'interact', { kind: 'escape' });
   assert.ok(a.escaped);
   assert.ok(sent.some(s => s[1] === 'victory'));

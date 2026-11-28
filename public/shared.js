@@ -1,8 +1,8 @@
 // Shared game rules and world math, used by both the server and the browser.
 
 export const CELL = 2;               // size of one building block (world units)
-export const ISLAND_R = 170;         // average island radius
-export const ISLAND_LIMIT = 205;     // how far out players can swim
+export const ISLAND_R = 230;         // average island radius
+export const ISLAND_LIMIT = 272;     // how far out players can swim
 export const BEACH_T = 0.9;          // fraction of the radius where the beach starts
 export const DAYS_PER_WAVE = 7;   // like the Roblox "7 days" survival games
 export const WAVES_TO_WIN = 5;
@@ -133,6 +133,7 @@ export const NODE_TYPES = {
   big_tree: { name: 'Big Tree', hp: 55, tool: 'chop', drops: { wood: 20, leaves: 5 }, respawn: 300 },
   palm: { name: 'Palm Tree', hp: 25, tool: 'chop', drops: { wood: 8, leaves: 3, coconut: 2 }, respawn: 240 },
   bush: { name: 'Berry Bush', hp: 1, tool: 'any', drops: { berries: 3 }, respawn: 120 },
+  pine: { name: 'Pine Tree', hp: 40, tool: 'chop', drops: { wood: 14, leaves: 3 }, respawn: 300 },
   leaf_bush: { name: 'Leafy Bush', hp: 1, tool: 'any', drops: { leaves: 4 }, respawn: 90 },
   rock: { name: 'Loose Rocks', hp: 1, tool: 'any', drops: { rocks: 3 }, respawn: 150 },
   boulder: { name: 'Big Stone', hp: 40, tool: 'mine', drops: { stone: 12 }, respawn: 300 },
@@ -191,21 +192,21 @@ export const SEA_LEVEL = 0;
 // ---------- Rivers ----------
 // Streams run from the mountain down to the sea, with teeny creeks feeding into them.
 const riverCache = new Map();
-const RG = 2, RMIN = -230, RN = 230; // distance grid: 2-unit cells covering the island
+const RG = 2, RMIN = -300, RN = 300; // distance grid: 2-unit cells covering the island
 export function riverPaths(seed) { return riverData(seed).paths; }
 function riverData(seed) {
   let data = riverCache.get(seed);
   if (data) return data;
   const rng = mulberry32(seed ^ 0x51ee);
   const crashAngle = mulberry32(seed ^ 0x5eed)() * Math.PI * 2; // same as the server's crash site
-  const paths = [];
+  const paths = [], ponds = [];
   // water always flows downhill: each point's water level is never higher than the one before
   const finish = (pts, startLevel = Infinity) => {
     let wl = startLevel;
     for (const p of pts) { wl = Math.min(wl - 0.004, baseHeight(p.x, p.z, seed) - 0.45); p.wl = wl; }
     return pts;
   };
-  for (const off of [1.3, 2.45, 3.7, 4.95]) {
+  for (const off of [1.0, 1.85, 2.7, 3.55, 4.4, 5.25]) {
     const a = crashAngle + off + (rng() - 0.5) * 0.3;
     const R = coastRadius(a, seed);
     const r0 = R * (0.12 + rng() * 0.08), rEnd = R + 12;
@@ -220,7 +221,7 @@ function riverData(seed) {
     finish(pts);
     paths.push({ pts, main: true });
     // teeny creeks that trickle into this stream
-    const nCreeks = 2 + Math.floor(rng() * 2);
+    const nCreeks = 3 + Math.floor(rng() * 2);
     for (let c = 0; c < nCreeks; c++) {
       const j = Math.floor(pts.length * (0.25 + rng() * 0.45));
       const J = pts[j], N = pts[Math.min(pts.length - 1, j + 1)];
@@ -242,7 +243,10 @@ function riverData(seed) {
       finish(cpts);
       const meet = J.wl;
       for (const p of cpts) p.wl = Math.max(p.wl, meet); // never dips below the stream it joins
-      if (baseHeight(cpts[0].x, cpts[0].z, seed) > 1.2) paths.push({ pts: cpts, main: false });
+      if (baseHeight(cpts[0].x, cpts[0].z, seed) > 1.2) {
+        paths.push({ pts: cpts, main: false });
+        if (rng() < 0.4) ponds.push({ x: cpts[0].x, z: cpts[0].z, r: 4 + rng() * 3, wl: cpts[0].wl + 0.05 });
+      }
     }
   }
   // distance from every grid cell to the closest stream
@@ -262,7 +266,7 @@ function riverData(seed) {
       }
     }
   }
-  data = { paths, dist, width, level };
+  data = { paths, dist, width, level, ponds };
   riverCache.set(seed, data);
   return data;
 }
@@ -277,8 +281,33 @@ export function riverAt(x, z, seed) {
   const near = (u < 0.5 ? 0 : RN) + (v < 0.5 ? 0 : 1);
   return { d: lerp2(D.dist), w: lerp2(D.width), wl: D.level[a + near] };
 }
-// standing in stream water (fresh water!)
+// a few rolling hills around the island
+const hillCache = new Map();
+function hillList(seed) {
+  let h = hillCache.get(seed);
+  if (!h) {
+    const rng = mulberry32(seed ^ 0x4111);
+    h = [];
+    for (let k = 0; k < 5; k++) { const a = rng() * Math.PI * 2, r = ISLAND_R * (0.38 + rng() * 0.3); h.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, s: ISLAND_R * (0.07 + rng() * 0.05), h: 4 + rng() * 4 }); }
+    hillCache.set(seed, h);
+  }
+  return h;
+}
+function hills(x, z, seed) {
+  let v = 0;
+  for (const h of hillList(seed)) { const d2 = (x - h.x) ** 2 + (z - h.z) ** 2; if (d2 < 9 * h.s * h.s) v += h.h * Math.exp(-d2 / (h.s * h.s)); }
+  return v;
+}
+// small ponds where creeks begin
+export function pondList(seed) { return riverData(seed).ponds; }
+function pondAt(x, z, seed) {
+  for (const p of riverData(seed).ponds) { const d = Math.hypot(x - p.x, z - p.z); if (d < p.r + 3) return { p, d }; }
+  return null;
+}
+// standing in stream or pond water (fresh water!)
 export function isRiver(x, z, seed) {
+  const pd = pondAt(x, z, seed);
+  if (pd && pd.d < pd.p.r - 0.3) return true;
   const r = riverAt(x, z, seed);
   return r.d < r.w + 0.5 && r.wl > 0.05;
 }
@@ -286,8 +315,13 @@ export function riverWaterY(x, z, seed) { return riverAt(x, z, seed).wl; }
 
 // Ground height at (x, z), with stream valleys carved into it.
 export function terrainHeight(x, z, seed) {
-  const h = baseHeight(x, z, seed);
+  let h = baseHeight(x, z, seed);
   if (h < -0.5) return h;
+  const pd = pondAt(x, z, seed);
+  if (pd) {
+    let k = 1 - Math.max(0, pd.d - pd.p.r * 0.4) / (pd.p.r * 0.6 + 3); k = Math.max(0, Math.min(1, k)); k = k * k * (3 - 2 * k);
+    h = h + (Math.min(h, pd.p.wl - 1.0) - h) * k;
+  }
   const r = riverAt(x, z, seed);
   const reach = r.w * 0.6 + 1.6 + r.w;
   if (r.d > r.w * 0.5 + reach) return h;
@@ -308,7 +342,7 @@ export function baseHeight(x, z, seed) {
     return 1.1 * (1 - k) - 0.4 * k;
   }
   const n = noise2(x * 0.016, z * 0.016, seed) * 3.4 + noise2(x * 0.055, z * 0.055, seed + 7) * 1.0 + noise2(x * 0.19, z * 0.19, seed + 13) * 0.25;
-  const mountain = 12 * Math.exp(-((r / (R * 0.27)) ** 2)) + 3 * Math.exp(-((r / (R * 0.5)) ** 2));
+  const mountain = 13 * Math.exp(-((r / (R * 0.24)) ** 2)) + 3 * Math.exp(-((r / (R * 0.5)) ** 2)) + hills(x, z, seed);
   const edge = Math.min(1, (BEACH_T - t) / 0.07); // blend into beach
   return 1.1 + (n + mountain) * edge;
 }

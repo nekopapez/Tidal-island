@@ -1,6 +1,6 @@
 // The island: terrain, ocean, sky, trees and rocks, building blocks, the tidal wave, particles.
 import * as THREE from 'three';
-import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32, riverPaths, riverAt, baseHeight } from '../shared.js';
+import { terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32, riverPaths, riverAt, baseHeight, pondList } from '../shared.js';
 import { mat, part, BLOCK_MATS, box } from './models.js';
 
 export class World {
@@ -28,40 +28,47 @@ export class World {
 
   buildGroundCover() {
     const rng = mulberry32(this.seed ^ 0x9a55);
+    this.coverChunks = [];
+    const CH = 100; // chunk size: grass far from the camera is skipped
     const place = (geo, material, n, ok, scale, cast = false) => {
       if (this.fast) n = Math.round(n * 0.35);
-      const im = new THREE.InstancedMesh(geo, material, n);
+      const chunks = new Map();
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
       let k = 0;
       for (let t = 0; t < n * 4 && k < n; t++) {
-        const x = (rng() - 0.5) * 430, z = (rng() - 0.5) * 430, y = this.h(x, z);
+        const x = (rng() - 0.5) * 580, z = (rng() - 0.5) * 580, y = this.h(x, z);
         if (!ok(x, z, y)) continue;
         const s = scale[0] + rng() * (scale[1] - scale[0]);
         q.setFromEuler(new THREE.Euler((rng() - 0.5) * 0.3, rng() * 6.28, (rng() - 0.5) * 0.3));
         m4.compose(new THREE.Vector3(x, y - 0.05, z), q, new THREE.Vector3(s, s * (0.8 + rng() * 0.5), s));
-        im.setMatrixAt(k, m4);
-        im.setColorAt(k, col.setHSL(0, 0, 0.8 + rng() * 0.35));
+        const key = Math.floor(x / CH) + ',' + Math.floor(z / CH);
+        if (!chunks.has(key)) chunks.set(key, { list: [], cx: (Math.floor(x / CH) + 0.5) * CH, cz: (Math.floor(z / CH) + 0.5) * CH });
+        chunks.get(key).list.push([m4.clone(), col.setHSL(0, 0, 0.8 + rng() * 0.35).clone()]);
         k++;
       }
-      im.count = k; im.castShadow = cast; im.receiveShadow = true;
-      this.scene.add(im);
-      return im;
+      for (const c of chunks.values()) {
+        const im = new THREE.InstancedMesh(geo, material, c.list.length);
+        c.list.forEach(([m, cc], i) => { im.setMatrixAt(i, m); im.setColorAt(i, cc); });
+        im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere();
+        im.userData.cx = c.cx; im.userData.cz = c.cz;
+        this.scene.add(im); this.coverChunks.push(im);
+      }
     };
     const dry = (x, z) => { const r = riverAt(x, z, this.seed); return r.d > r.w + 1.4; };
-    const jungle = (x, z, y) => y > 0.95 && y < 9 && !isBeach(x, z, this.seed) && dry(x, z);
-    place(GEO.grass(), mat('#5f9f3a', { flatShading: true, side: THREE.DoubleSide }), 10000, jungle, [0.7, 1.4]);
-    place(GEO.grass(), mat('#7fb24a', { flatShading: true, side: THREE.DoubleSide }), 3500, jungle, [0.5, 1.0]);
-    place(GEO.fern(), mat('#3d8b3d', { flatShading: true, side: THREE.DoubleSide }), 1600, jungle, [0.7, 1.3]);
-    for (const c of ['#ffd43b', '#f06595', '#ffffff', '#845ef7', '#ff922b']) place(GEO.flower(), mat(c, { flatShading: true }), 200, jungle, [0.8, 1.3]);
-    place(GEO.grass(), mat('#b9b06a', { flatShading: true, side: THREE.DoubleSide }), 1100, (x, z, y) => y > 0.15 && isBeach(x, z, this.seed), [0.5, 0.9]);
-    place(GEO.rock(0.18), mat('#b8b2a2', { flatShading: true }), 650, (x, z, y) => y > -0.2 && isBeach(x, z, this.seed), [0.6, 1.4]);
+    const jungle = (x, z, y) => y > 0.95 && y < 11 && !isBeach(x, z, this.seed) && dry(x, z);
+    place(GEO.grass(), mat('#5f9f3a', { flatShading: true, side: THREE.DoubleSide }), 15000, jungle, [0.7, 1.4]);
+    place(GEO.grass(), mat('#7fb24a', { flatShading: true, side: THREE.DoubleSide }), 5000, jungle, [0.5, 1.0]);
+    place(GEO.fern(), mat('#3d8b3d', { flatShading: true, side: THREE.DoubleSide }), 2600, jungle, [0.7, 1.3]);
+    for (const c of ['#ffd43b', '#f06595', '#ffffff', '#845ef7', '#ff922b']) place(GEO.flower(), mat(c, { flatShading: true }), 330, jungle, [0.8, 1.3]);
+    place(GEO.grass(), mat('#b9b06a', { flatShading: true, side: THREE.DoubleSide }), 1500, (x, z, y) => y > 0.15 && isBeach(x, z, this.seed), [0.5, 0.9]);
+    place(GEO.rock(0.18), mat('#b8b2a2', { flatShading: true }), 900, (x, z, y) => y > -0.2 && isBeach(x, z, this.seed), [0.6, 1.4]);
   }
 
   // ---------- sky + lights ----------
   buildLights() {
     const s = this.scene;
     s.background = new THREE.Color('#87ceeb');
-    s.fog = new THREE.Fog('#9fd3ee', 110, 470);
+    s.fog = new THREE.Fog('#9fd3ee', 120, 520);
     this.hemi = new THREE.HemisphereLight('#cfe9ff', '#5a7a3a', 0.9);
     s.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff4d6', 1.6);
@@ -116,7 +123,7 @@ export class World {
 
   // ---------- terrain ----------
   buildTerrain() {
-    const size = 470, seg = 235;
+    const size = 620, seg = 300;
     const g = new THREE.PlaneGeometry(size, size, seg, seg);
     g.rotateX(-Math.PI / 2);
     const pos = g.attributes.position;
@@ -162,7 +169,7 @@ export class World {
     const rng = mulberry32(this.seed ^ 0xc10d);
     const cm = new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.92, emissive: '#555', fog: false });
     this.clouds = [];
-    for (let k = 0; k < 26; k++) {
+    for (let k = 0; k < 36; k++) {
       const cl = new THREE.Group();
       const n = 4 + Math.floor(rng() * 5);
       for (let i = 0; i < n; i++) {
@@ -171,7 +178,7 @@ export class World {
         b.scale.set(7 + rng() * 6, 4 + rng() * 3, 6 + rng() * 5);
         cl.add(b);
       }
-      const a = rng() * Math.PI * 2, r = 80 + rng() * 380;
+      const a = rng() * Math.PI * 2, r = 80 + rng() * 480;
       cl.position.set(Math.cos(a) * r, 70 + rng() * 40, Math.sin(a) * r);
       this.scene.add(cl); this.clouds.push(cl);
     }
@@ -210,6 +217,8 @@ export class World {
     })();
     this.riverTex = tex;
     const m = new THREE.MeshLambertMaterial({ map: tex, color: '#9fd6ff', transparent: true, opacity: 0.85, depthWrite: false });
+    this.buildPonds(m);
+    this.buildBirds();
     for (const { pts } of riverPaths(this.seed)) {
       const pos = [], uv = [], idx = [];
       let dist = 0;
@@ -247,6 +256,55 @@ export class World {
     }
   }
 
+  buildPonds(m) {
+    for (const p of pondList(this.seed)) {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(p.r + 1.2, 28), m);
+      disc.rotation.x = -Math.PI / 2; disc.position.set(p.x, p.wl, p.z); disc.renderOrder = 1;
+      this.scene.add(disc);
+      // lily pads and cattails
+      const rng = mulberry32(Math.round(p.x * 31 + p.z));
+      for (let k = 0; k < 5; k++) {
+        const a = rng() * 6.28, r = rng() * p.r * 0.7;
+        const pad = new THREE.Mesh(new THREE.CircleGeometry(0.45 + rng() * 0.3, 8, 0.3, 5.6), mat('#3f9b3a', { side: THREE.DoubleSide }));
+        pad.rotation.x = -Math.PI / 2; pad.position.set(p.x + Math.cos(a) * r, p.wl + 0.03, p.z + Math.sin(a) * r); this.scene.add(pad);
+        if (k < 2) { const fl = new THREE.Mesh(GEO.flower(), mat('#ffc9de', { flatShading: true })); fl.position.set(pad.position.x, p.wl - 0.35, pad.position.z); this.scene.add(fl); }
+      }
+      for (let k = 0; k < 9; k++) {
+        const a = rng() * 6.28, r = p.r + 0.6 + rng() * 0.8;
+        const reed = new THREE.Mesh(GEO.grass(), mat('#6f9a3a', { flatShading: true, side: THREE.DoubleSide }));
+        const rx = p.x + Math.cos(a) * r, rz = p.z + Math.sin(a) * r;
+        reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.5, 2.6, 1.5); this.scene.add(reed);
+      }
+    }
+  }
+
+  // birds circling over the island
+  buildBirds() {
+    const rng = mulberry32(this.seed ^ 0xb1d);
+    const wingGeo = new THREE.BufferGeometry();
+    wingGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.3, -1.1, 0.2, -0.2, 0, 0, -0.3, 0, 0, 0.3, 1.1, 0.2, -0.2, 0, 0, -0.3], 3));
+    wingGeo.computeVertexNormals();
+    const bm = new THREE.MeshBasicMaterial({ color: '#2b2b2b', side: THREE.DoubleSide });
+    this.birds = [];
+    for (let f = 0; f < 4; f++) {
+      const cx = (rng() - 0.5) * 300, cz = (rng() - 0.5) * 300, rad = 30 + rng() * 50, h = 35 + rng() * 25, sp = 0.15 + rng() * 0.1;
+      for (let k = 0; k < 5; k++) {
+        const b = new THREE.Mesh(wingGeo, bm); b.scale.setScalar(0.9 + rng() * 0.4);
+        this.scene.add(b);
+        this.birds.push({ b, cx, cz, rad: rad + k * 2.5, h: h + rng() * 4, sp, ph: k * 0.12 + rng() * 0.05 });
+      }
+    }
+    this.updateBirds = (dt, t) => {
+      for (const o of this.birds) {
+        const a = t * o.sp + o.ph;
+        o.b.position.set(o.cx + Math.cos(a) * o.rad, o.h + Math.sin(t * 0.7 + o.ph * 9) * 2, o.cz + Math.sin(a) * o.rad);
+        o.b.rotation.set(0, -a, 0);
+        o.b.scale.y = 0.5 + Math.abs(Math.sin(t * 7 + o.ph * 20)) * 0.9;
+        o.b.visible = !this.isNight;
+      }
+    };
+  }
+
   // ---------- the tidal wave ----------
   buildWave() {
     const g = new THREE.Group();
@@ -268,7 +326,7 @@ export class World {
     g.visible = true;
     const H = w.height * CELL + 7;   // towering front
     const F = w.height * CELL + 3.5; // flood water behind it
-    const width = 620;
+    const width = 800;
     const { water, foam, front } = this.waveParts;
     water.scale.set(width, F + 3, 30); water.position.set(0, (F + 3) / 2 - 3, -17);
     front.scale.set(width, H + 3, 5); front.position.set(0, (H + 3) / 2 - 3, 0);
@@ -277,7 +335,7 @@ export class World {
     g.rotation.y = Math.atan2(w.vx, w.vz);
     // spray particles along the front
     if (Math.random() < 0.8) {
-      const side = (Math.random() - 0.5) * 300;
+      const side = (Math.random() - 0.5) * 400;
       const px = g.position.x + Math.cos(g.rotation.y) * side, pz = g.position.z - Math.sin(g.rotation.y) * side;
       this.particles.burst(px, H, pz, '#ffffff', 4, 5, 0.6);
     }
@@ -334,6 +392,13 @@ export class World {
         parts.push(P(G.ball(0.26), '#5d3e1e', x + 0.25, y - 0.35, 0.2), P(G.ball(0.26), '#6b4a26', x - 0.15, y - 0.4, 0.3), P(G.ball(0.25), '#5d3e1e', x + 0.05, y - 0.38, -0.3));
         return parts;
       }
+      case 'pine': return [
+        P(G.trunk(0.22, 0.42, 7), '#5b3d24', 0, 3.5, 0),
+        P(G.cone(2.6, 3.4), '#1f5c34', 0, 3.6, 0),
+        P(G.cone(2.1, 3.0), '#24683b', 0, 5.4, 0),
+        P(G.cone(1.6, 2.6), '#2a7442', 0, 7.0, 0),
+        P(G.cone(1.0, 2.0), '#317d49', 0, 8.5, 0),
+      ];
       case 'bush': return [
         P(G.blob(0.85), '#2f7d32', 0, 0.6, 0, 0.3),
         P(G.blob(0.7), '#388e3c', 0.6, 0.5, 0.3, 0.8),
@@ -515,9 +580,9 @@ export class World {
     if (k > 0.02) {
       this.scene.background.lerp(new THREE.Color('#3a4250'), k * 0.75);
       this.scene.fog.color.copy(this.scene.background);
-      this.scene.fog.far = 470 - k * 330; this.scene.fog.near = 110 - k * 90;
+      this.scene.fog.far = 520 - k * 380; this.scene.fog.near = 120 - k * 100;
       this.hemi.intensity *= 1 - k * 0.45; this.sun.intensity *= 1 - k * 0.7;
-    } else { this.scene.fog.far = 470; this.scene.fog.near = 110; }
+    } else { this.scene.fog.far = 520; this.scene.fog.near = 120; }
     this.rain.visible = k > 0.15;
     if (this.rain.visible) {
       const pos = this.rain.geometry.attributes.position.array;
@@ -549,7 +614,9 @@ export class World {
   update(dt, t) {
     this.oceanUniforms.uTime.value = t;
     if (this.riverTex) this.riverTex.offset.y = -t * 0.35;
-    for (const cl of this.clouds) { cl.position.x += dt * 1.6; if (cl.position.x > 480) cl.position.x = -480; }
+    if (this.camPos) for (const im of this.coverChunks) im.visible = Math.hypot(im.userData.cx - this.camPos.x, im.userData.cz - this.camPos.z) < (this.fast ? 130 : 190);
+    this.updateBirds?.(dt, t);
+    for (const cl of this.clouds) { cl.position.x += dt * 1.6; if (cl.position.x > 600) cl.position.x = -600; }
     this.ocean.position.y += (this.seaLevel - this.ocean.position.y) * Math.min(1, dt * 0.5);
     this.foam.position.y = this.ocean.position.y;
     this.foam.material.opacity = 0.5 + Math.sin(t * 2) * 0.2;
@@ -581,6 +648,7 @@ const GEO = {
   trunk: (r0, r1, h) => cached(`t${r0}${r1}${h}`, () => { const g = new THREE.CylinderGeometry(r0, r1, h, 8, 1); g.userData.soft = true; return g; }),
   cyl: (r0, r1, h) => cached(`c${r0}${r1}${h}`, () => new THREE.CylinderGeometry(r0, r1, h, 5)),
   blob: (r) => cached(`b${r}`, () => lumpy(new THREE.IcosahedronGeometry(r, 1), 0.24, Math.round(r * 100))),
+  cone: (r, h) => cached(`k${r}${h}`, () => { const g = lumpy(new THREE.ConeGeometry(r, h, 9, 2), 0.12, Math.round(r * 50)); return g; }),
   ball: (r) => cached(`o${r}`, () => new THREE.IcosahedronGeometry(r, 0)),
   rock: (r) => cached(`r${r}`, () => lumpy(new THREE.DodecahedronGeometry(r, 0), 0.3, Math.round(r * 77), false)),
   box: (s) => cached(`x${s}`, () => new THREE.BoxGeometry(s, s, s)),

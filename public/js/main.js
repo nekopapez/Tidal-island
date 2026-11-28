@@ -517,7 +517,7 @@ function findTarget() {
   };
   for (const n of world.nodes.values()) {
     if (!n.alive || Math.abs(n.x - L.x) > 6 || Math.abs(n.z - L.z) > 6) continue;
-    consider('node', n, n.x, n.z, n.type === 'big_tree' ? 3.6 : n.type === 'boulder' ? 3.4 : 2.9);
+    consider('node', n, n.x, n.z, n.type === 'big_tree' || n.type === 'pine' ? 3.6 : n.type === 'boulder' ? 3.4 : 2.9);
   }
   for (const m of G.monsters.values()) {
     if (m.type === 'dragon' && m.y - L.y > 5) continue;
@@ -774,7 +774,7 @@ function blocked(x, z) {
   // tree trunks + boulders
   for (const n of world.nodes.values()) {
     if (!n.alive || Math.abs(n.x - x) > 2 || Math.abs(n.z - z) > 2) continue;
-    const r = n.type === 'big_tree' ? 0.9 : n.type === 'boulder' ? 1.4 : n.type.includes('ore') ? 1.0 : n.type === 'small_tree' || n.type === 'palm' ? 0.5 : 0;
+    const r = n.type === 'pine' ? 0.6 : n.type === 'big_tree' ? 0.9 : n.type === 'boulder' ? 1.4 : n.type.includes('ore') ? 1.0 : n.type === 'small_tree' || n.type === 'palm' ? 0.5 : 0;
     if (r && Math.hypot(n.x - x, n.z - z) < r + 0.3 && Math.hypot(n.x - L.x, n.z - L.z) >= r + 0.29) return true;
   }
   return false;
@@ -868,6 +868,7 @@ function frame() {
   if (c) {
     const frac = (c.frac + 0) % 1;
     world.updateSky(frac, new THREE.Vector3(L.x, L.y, L.z), dt);
+    world.camPos = camera.position;
     if (G.me?.tools.includes('lantern') && world.isNight) { world.playerLight.intensity = 4; world.playerLight.distance = 30; } else world.playerLight.distance = 14;
     world.updateWave(c.wave, dt, elapsed);
     world.setStorm(c.storm ? (c.storm.phase === 'raging' ? 1 : 0.35) : 0, new THREE.Vector3(L.x, L.y, L.z), dt);

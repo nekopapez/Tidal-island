@@ -72,14 +72,15 @@ export class Room {
 
     // Caves (domes of unbreakable rock with ores inside)
     this.caves = [];
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < 4; c++) {
       let x, z, tries = 0;
       do {
         const a = crashAngle + Math.PI * (0.55 + c * 0.45) + (rng() - 0.5) * 0.4;
-        const r = 45 + rng() * 70;
+        const r = 60 + rng() * 95;
         x = Math.cos(a) * r; z = Math.sin(a) * r; tries++;
-      } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 55 * 55) || riverAt(x, z, this.seed).d < 16));
+      } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 65 * 65) || riverAt(x, z, this.seed).d < 16));
       const entrance = Math.atan2(-z, -x) + (rng() - 0.5); // roughly faces island center
+      void c;
       this.caves.push({ x, z, entrance });
       this.buildCave(x, z, entrance);
     }
@@ -105,13 +106,18 @@ export class Room {
       const id = this.id('n');
       this.nodes.set(id, { id, type, x: p.x, z: p.z, hp: NODE_TYPES[type].hp, alive: true, respawnAt: 0 });
     };
-    for (let i = 0; i < 340; i++) addNode('small_tree', randomLand(false));
-    for (let i = 0; i < 200; i++) addNode('big_tree', randomLand(false));
-    for (let i = 0; i < 110; i++) addNode('palm', randomLand(true));
-    for (let i = 0; i < 150; i++) addNode('bush', randomLand(false));
-    for (let i = 0; i < 240; i++) addNode('leaf_bush', randomLand(false));
-    for (let i = 0; i < 90; i++) addNode('rock', randomLand(rng() < 0.4));
-    for (let i = 0; i < 80; i++) addNode('boulder', randomLand(false));
+    for (let i = 0; i < 560; i++) addNode('small_tree', randomLand(false));
+    for (let i = 0; i < 330; i++) addNode('big_tree', randomLand(false));
+    for (let i = 0; i < 150; i++) addNode('palm', randomLand(true));
+    for (let i = 0; i < 240; i++) addNode('bush', randomLand(false));
+    for (let i = 0; i < 380; i++) addNode('leaf_bush', randomLand(false));
+    // pine forest up on the mountain and hills
+    for (let i = 0, t = 0; i < 170 && t < 4000; t++) {
+      const q = randomLand(false);
+      if (q && this.ground(q.x, q.z) > 5.5) { addNode('pine', q); i++; }
+    }
+    for (let i = 0; i < 150; i++) addNode('rock', randomLand(rng() < 0.4));
+    for (let i = 0; i < 130; i++) addNode('boulder', randomLand(false));
     // a few starter resources close to camp
     for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
@@ -143,7 +149,7 @@ export class Room {
       if (!p) continue;
       this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: 60, owner: null });
     }
-    for (let k = 0; k < 18; k++) this.spawnChest(false);
+    for (let k = 0; k < 26; k++) this.spawnChest(false);
     this.randomLand = randomLand;
   }
 

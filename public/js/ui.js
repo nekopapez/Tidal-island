@@ -279,7 +279,7 @@ export function hideOverlay() { $('#overlay').hidden = true; }
 
 // ---------- minimap ----------
 let mapBase = null;
-const MAP_R = 210;
+const MAP_R = 285;
 function toMap(x, z, W) { return [W / 2 + x / MAP_R * W / 2, W / 2 + z / MAP_R * W / 2]; }
 export function drawMinimap() {
   const cv = $('#minimap'), ctx = cv.getContext('2d'), W = cv.width;
