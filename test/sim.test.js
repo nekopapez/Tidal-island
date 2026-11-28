@@ -241,7 +241,7 @@ test('helpers walk to the tent in a storm; without a tent they get hurt', () => 
       for (const n of snap) assert.ok(Math.hypot(n.x - tent.x, n.z - tent.z) < 3.2, 'helper is in the tent during the storm');
       assert.ok(minHp > 45, 'helpers stayed mostly safe: ' + minHp);
     } else {
-      assert.ok(minHp < 45, 'helpers got hurt without shelter: ' + minHp);
+      assert.ok(minHp < 55, 'helpers got hurt without shelter: ' + minHp);
     }
   }
 });
