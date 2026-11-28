@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT, coastRadius, riverAt } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
@@ -7,6 +7,7 @@ import {
 } from './models.js';
 import * as UI from './ui.js';
 import { Intro, Sound } from './intro.js';
+import { Ambience } from './audio.js';
 
 const $ = (s) => document.querySelector(s);
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window && navigator.maxTouchPoints > 0;
@@ -85,6 +86,7 @@ function play() {
   const room = ($('#room').value.trim() || 'MAIN').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MAIN';
   store.set('name', name); store.set('room', room); store.set('speed', $('#speed').value); store.set('gfx', $('#gfx').value);
   $('#play').disabled = true; $('#play').textContent = 'Flying to the island... ✈️';
+  try { G.audioCtx = new (window.AudioContext || window.webkitAudioContext)(); G.audioCtx.resume(); } catch { }
   startGame({ name, room, speed: $('#speed').value });
 }
 
@@ -159,6 +161,11 @@ function onInit(d) {
   bindInput();
   UI.renderStats(G.me); UI.renderHotbar(G.me); UI.renderClock(G.clock);
   setupGhost();
+  try { if (G.audioCtx) G.ambience = new Ambience(G.audioCtx); } catch { }
+  const mute = $('#dkMute');
+  const showMute = () => { mute.textContent = G.ambience?.muted ? '🔇' : '🔊'; };
+  showMute();
+  mute.onclick = (e) => { e.stopPropagation(); G.ambience?.setMuted(!G.ambience.muted); showMute(); };
   G.spawnPoint = { x: L.x, z: L.z };
   G.playIntro = () => {
     UI.closePanel(); UI.hideOverlay();
@@ -879,6 +886,18 @@ function frame() {
     }
   }
   world.update(dt, elapsed);
+  world.updateFireflies(dt, elapsed, new THREE.Vector3(L.x, L.y, L.z));
+  if (G.ambience && c) {
+    const r = Math.hypot(L.x, L.z), cr = coastRadius(Math.atan2(L.z, L.x), G.seed);
+    const rv = riverAt(L.x, L.z, G.seed);
+    G.ambience.update(dt, { coast: Math.max(0, Math.min(1, 1 - (cr - r) / 45)), river: rv.wl > 0 ? Math.max(0, Math.min(1, 1 - (rv.d - rv.w) / 14)) : 0,
+      night: world.isNight, storm: c.storm ? (c.storm.phase === 'raging' ? 1 : 0.4) : 0 });
+  }
+  // splashes when you walk through water
+  if (!G.cinematic && L.moving && (isRiver(L.x, L.z, G.seed) || terrainHeight(L.x, L.z, G.seed) < -0.25)) {
+    G.splashT = (G.splashT || 0) - dt;
+    if (G.splashT <= 0) { G.splashT = 0.28; world.particles.burst(L.x, Math.max(L.y, world.ocean.position.y) + 0.2, L.z, '#cfeeff', 6, 2.5, 0.45, 1.2); G.ambience?.splash(); }
+  }
   if (G.cinematic) { G.cinematic.update(dt); renderer.render(scene, camera); return; }
   // camera
   const cam = G.cam;

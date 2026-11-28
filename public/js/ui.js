@@ -16,11 +16,11 @@ function setupDock() {
     const g = $('#game');
     for (const k of ['stats', 'map', 'log', 'menu']) g.classList.toggle('hide-' + k, !hud[k]);
     g.classList.toggle('mini-clock', !!hud.miniClock);
-    document.querySelectorAll('#dock button').forEach(b => b.classList.toggle('on', !!hud[b.dataset.t]));
+    document.querySelectorAll('#dock button[data-t]').forEach(b => b.classList.toggle('on', !!hud[b.dataset.t]));
     if (hud.log) { unread = 0; $('#dkBadge').hidden = true; }
     try { localStorage.setItem(HUD_KEY, JSON.stringify(hud)); } catch { }
   };
-  document.querySelectorAll('#dock button').forEach(b => {
+  document.querySelectorAll('#dock button[data-t]').forEach(b => {
     b.onclick = (e) => { e.stopPropagation(); hud[b.dataset.t] = !hud[b.dataset.t]; apply(); };
     for (const ev of ['mousedown', 'pointerdown', 'touchstart']) b.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   });
