@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, ROLE_COST, DISASTERS, GAME_DAYS, PLAYER_HP, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT, coastRadius, riverAt } from '../shared.js';
 import { World } from './world.js';
+import { PostFX, Life } from './fx.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
   makeStashChest, makePlaneWreck, makeLeanTo, makeTent, makeTurret, makeCar, textSprite, emojiSprite, mat, BLOCK_MATS, box,
@@ -35,7 +36,7 @@ function setupLobby() {
   $('#room').value = new URLSearchParams(location.search).get('island') || store.get('room', 'MAIN');
   $('#speed').innerHTML = Object.entries(SPEEDS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
   $('#speed').value = store.get('speed', 'normal');
-  $('#gfx').value = store.get('gfx', isTouch ? 'fast' : 'fancy');
+  $('#gfx').value = store.get('gfx', isTouch ? 'fast' : 'ultra');
   const renderPickers = () => {
     document.querySelectorAll('.picker').forEach(p => {
       const k = p.dataset.k;
@@ -124,16 +125,19 @@ function onInit(d) {
   history.replaceState(null, '', '?island=' + d.code);
   // three.js
   renderer = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: !isTouch });
-  const fast = store.get('gfx', isTouch ? 'fast' : 'fancy') === 'fast';
-  renderer.setPixelRatio(Math.min(fast ? 1 : 1.5, devicePixelRatio));
-  renderer.shadowMap.enabled = !fast; renderer.shadowMap.type = THREE.PCFShadowMap;
+  const gfx = store.get('gfx', isTouch ? 'fast' : 'ultra');
+  const fast = gfx === 'fast', ultra = gfx === 'ultra';
+  renderer.setPixelRatio(Math.min(fast ? 1 : ultra ? 1.75 : 1.5, devicePixelRatio));
+  renderer.shadowMap.enabled = !fast; renderer.shadowMap.type = ultra ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2400);
-  onResize(); addEventListener('resize', onResize);
-  world = new World(scene, d.seed, { fast });
+  world = new World(scene, d.seed, { fast, ultra });
   G.world = world;
+  if (ultra) { try { G.post = new PostFX(renderer, scene, camera); } catch (e) { console.warn('post fx off', e); G.post = null; } }
+  G.life = new Life(scene, world, d.seed, { fast });
+  onResize(); addEventListener('resize', onResize);
   world.setNodes(d.nodes);
   for (const b of d.blocks) world.setBlock(b);
   // camp
@@ -186,6 +190,7 @@ function showWelcomeHelp() {
 
 function onResize() {
   renderer.setSize(innerWidth, innerHeight);
+  G.post?.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 
@@ -939,7 +944,7 @@ function frame() {
   // world
   const c = G.clock;
   if (c) {
-    const frac = (c.frac + 0) % 1;
+    const frac = G.fracOverride != null ? G.fracOverride : (c.frac + 0) % 1;
     world.updateSky(frac, new THREE.Vector3(L.x, L.y, L.z), dt);
     world.camPos = camera.position;
     if (G.me?.tools.includes('lantern') && world.isNight) { world.playerLight.intensity = 4; world.playerLight.distance = 30; } else world.playerLight.distance = 14;
@@ -964,6 +969,12 @@ function frame() {
   }
   world.update(dt, elapsed);
   world.updateFireflies(dt, elapsed, new THREE.Vector3(L.x, L.y, L.z));
+  if (G.life) {
+    const fires = [], walkers = [{ id: 'me', x: L.x, z: L.z, heading: L.ry, moving: L.moving && L.onGround && !G.me?.driving }];
+    for (const p of G.placed.values()) if (p.data.type === 'campfire') fires.push(p.data);
+    for (const p of G.players.values()) walkers.push({ id: p.id, x: p.x, z: p.z, heading: p.ry, moving: !!(p.anim & 1) && !p.driving });
+    G.life.update(dt, new THREE.Vector3(L.x, L.y, L.z), { fires, walkers });
+  }
   if (G.ambience && c) {
     const r = Math.hypot(L.x, L.z), cr = coastRadius(Math.atan2(L.z, L.x), G.seed);
     const rv = riverAt(L.x, L.z, G.seed);
@@ -976,7 +987,7 @@ function frame() {
     G.splashT = (G.splashT || 0) - dt;
     if (G.splashT <= 0) { G.splashT = 0.28; world.particles.burst(L.x, Math.max(L.y, world.ocean.position.y) + 0.2, L.z, '#cfeeff', 6, 2.5, 0.45, 1.2); G.ambience?.splash(); }
   }
-  if (G.cinematic) { G.cinematic.update(dt); renderer.render(scene, camera); return; }
+  if (G.cinematic) { G.cinematic.update(dt); draw(); return; }
   // camera
   const cam = G.cam;
   const target = new THREE.Vector3(L.x, L.y + 2.2, L.z);
@@ -999,6 +1010,14 @@ function frame() {
   if (now - lastNear > 120) { updatePrompt(); lastNear = now; }
   UI.tickProgress();
   mapT += dt; if (mapT > 0.25) { mapT = 0; UI.drawMinimap(); }
+  draw();
+}
+
+function draw() {
+  if (G.post) {
+    try { G.post.render(world, performance.now() / 1000); return; }
+    catch (e) { console.warn('post fx failed, falling back', e); G.post = null; }
+  }
   renderer.render(scene, camera);
 }
 

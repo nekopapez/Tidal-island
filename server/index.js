@@ -17,6 +17,7 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' }, pingInterval: 10000, pingTimeout: 20000 });
 
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules/three/build'), { maxAge: '7d' }));
+app.use('/vendor/three-addons', express.static(path.join(ROOT, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 app.use(express.static(path.join(ROOT, 'public'), { maxAge: 0 }));
 
 const rooms = new Map();

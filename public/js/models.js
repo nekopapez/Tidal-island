@@ -381,8 +381,8 @@ export function makeCampfire() {
   for (let k = 0; k < 4; k++) { const l = part(0.25, 0.25, 1.4, '#6b4423', 0, 0.15, 0); l.rotation.y = k * Math.PI / 4; g.add(l); }
   for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; g.add(part(0.35, 0.3, 0.35, '#7d7d7d', Math.cos(a) * 0.9, 0.15, Math.sin(a) * 0.9)); }
   const flame = new THREE.Group(); flame.position.y = 0.4;
-  flame.add(new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 5), new THREE.MeshBasicMaterial({ color: '#ff7a1a' })));
-  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.7, 5), new THREE.MeshBasicMaterial({ color: '#ffe066' })); inner.position.y = -0.1;
+  flame.add(new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff7a1a').multiplyScalar(2.2) })));
+  const inner = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.7, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffe066').multiplyScalar(2.6) })); inner.position.y = -0.1;
   flame.add(inner);
   flame.children[0].position.y = 0.2;
   g.add(flame);
@@ -393,7 +393,7 @@ export function makeTorch() {
   const g = new THREE.Group();
   g.add(part(0.15, 1.6, 0.15, '#6b4423', 0, 0.8, 0));
   g.add(part(0.25, 0.25, 0.25, '#222', 0, 1.65, 0));
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 5), new THREE.MeshBasicMaterial({ color: '#ffb020' }));
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb020').multiplyScalar(2.4) }));
   flame.position.y = 2.0; g.add(flame);
   g.userData.flame = flame;
   return g;

@@ -6,7 +6,7 @@
 <title>12 Days Left 🏝️</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏝️</text></svg>">
 <link rel="stylesheet" href="/style.css">
-<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }</script>
 </head>
 <body>
 
@@ -33,7 +33,7 @@
         <p class="hint">Friends who type the same code land on the same island.</p>
         <div class="row"><label>Day length</label><select id="speed"></select></div>
         <p class="hint">Day length is set when an island is first created. 7 days until each tidal wave.</p>
-        <div class="row"><label>Graphics</label><select id="gfx"><option value="fancy">Fancy (shadows, lots of grass)</option><option value="fast">Fast (for slower computers)</option></select></div>
+        <div class="row"><label>Graphics</label><select id="gfx"><option value="ultra">Ultra (realistic lighting + glow)</option><option value="fancy">Fancy (shadows, lots of grass)</option><option value="fast">Fast (for slower computers)</option></select></div>
         <button id="play" class="big">▶ PLAY</button>
         <h3>Islands online now</h3>
         <div id="roomList"><p class="hint">Looking...</p></div>
