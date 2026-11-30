@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, ROLE_COST, DISASTERS, GAME_DAYS, PLAYER_HP, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT, coastRadius, riverAt } from '../shared.js';
 import { World } from './world.js';
 import { PostFX, Life } from './fx.js';
+import { bakeGroup } from './batch.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
   makeStashChest, makePlaneWreck, makeLeanTo, makeTent, makeTurret, makeCar, textSprite, emojiSprite, mat, BLOCK_MATS, box,
@@ -108,7 +109,7 @@ let shake = 0;
 
 function startGame(opts) {
   socket = io({ transports: ['websocket', 'polling'] });
-  G.send = (ev, d) => socket.emit(ev, d);
+  G.send = (ev, d) => socket.emit(ev, d); G.socket = socket;
   socket.on('connect', () => {
     if (G.joined) { location.reload(); return; } // server restarted: rejoin cleanly
     socket.emit('join', { room: opts.room, name: opts.name, look, key: playerKey, speed: opts.speed }, (init) => { G.joined = true; onInit(init); });
@@ -127,23 +128,35 @@ function onInit(d) {
   renderer = new THREE.WebGLRenderer({ canvas: $('#c'), antialias: !isTouch });
   const gfx = store.get('gfx', isTouch ? 'fast' : 'ultra');
   const fast = gfx === 'fast', ultra = gfx === 'ultra';
-  renderer.setPixelRatio(Math.min(fast ? 1 : ultra ? 1.75 : 1.5, devicePixelRatio));
+  G.renderer = renderer;
+  gov.best = ultra ? 0 : fast ? 4 : 2; gov.level = gov.best;
+  G.allowPost = ultra;
+  renderer.setPixelRatio(Math.min(QUALITY[gov.level].pr, devicePixelRatio));
   renderer.shadowMap.enabled = !fast; renderer.shadowMap.type = ultra ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false; // shadows are redrawn every other frame (see draw)
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2400);
   world = new World(scene, d.seed, { fast, ultra });
   G.world = world;
-  if (ultra) { try { G.post = new PostFX(renderer, scene, camera); } catch (e) { console.warn('post fx off', e); G.post = null; } }
   G.life = new Life(scene, world, d.seed, { fast });
-  onResize(); addEventListener('resize', onResize);
+  applyQuality(gov.level, true); addEventListener('resize', onResize);
+  // build every shader up front (monsters, defenses, cars...) so nothing stutters the first time it appears
+  try {
+    const warm = new THREE.Group(); warm.position.set(0, -500, 0);
+    for (const t of Object.keys(MONSTERS)) { try { warm.add(makeMonster(t, t === 'boss')); } catch { /* skip */ } }
+    for (const mk of [makeCampfire, makeTorch, makeCrate, makeTent, makeCar, () => bakeGroup(makeTent()), () => bakeGroup(makeCrate()), () => { const c = makeCampfire(); c.userData.flame.traverse(o => { o.userData.noBake = true; }); return bakeGroup(c); }, () => makeTurret(false), () => makeTurret(true), () => makeTurret('arrow'), () => makeCharacter({}, {}), () => makeChest(false)]) { try { warm.add(mk()); } catch { /* skip */ } }
+    scene.add(warm);
+    const done = () => scene.remove(warm);
+    if (renderer.compileAsync) renderer.compileAsync(scene, camera).then(done, done); else { renderer.compile(scene, camera); done(); }
+  } catch (e) { console.warn('warmup skipped', e); }
   world.setNodes(d.nodes);
   for (const b of d.blocks) world.setBlock(b);
   // camp
-  const stash = makeStashChest(); stash.position.set(d.base.x, terrainHeight(d.base.x, d.base.z, d.seed), d.base.z);
+  const stash = bakeGroup(makeStashChest()); stash.position.set(d.base.x, terrainHeight(d.base.x, d.base.z, d.seed), d.base.z);
   stash.rotation.y = Math.atan2(-d.base.x, -d.base.z); scene.add(stash);
-  const plane = makePlaneWreck(); plane.position.set(d.crash.x, terrainHeight(d.crash.x, d.crash.z, d.seed) - 0.5, d.crash.z);
+  const plane = bakeGroup(makePlaneWreck()); plane.position.set(d.crash.x, terrainHeight(d.crash.x, d.crash.z, d.seed) - 0.5, d.crash.z);
   plane.rotation.y = -d.crash.angle + 0.5; scene.add(plane); G.wreck = plane;
   for (const c of d.caves) { const s = textSprite('⛏️ Cave', { size: 30 }); s.position.set(c.x, terrainHeight(c.x, c.z, d.seed) + 10, c.z); scene.add(s); }
   for (const p of d.placed) addPlaced(p);
@@ -151,7 +164,7 @@ function onInit(d) {
   for (const c of d.chests) addChest(c);
   for (const n of d.passengers) {
     updateNpc(n.id, n);
-    if (n.kind === 'castaway') { const camp = makeLeanTo(); camp.position.set(n.hx, terrainHeight(n.hx, n.hz, d.seed), n.hz); camp.rotation.y = Math.atan2(-n.hx, -n.hz); scene.add(camp); }
+    if (n.kind === 'castaway') { const camp = bakeGroup(makeLeanTo()); (G.camps ||= []).push(camp); camp.position.set(n.hx, terrainHeight(n.hx, n.hz, d.seed), n.hz); camp.rotation.y = Math.atan2(-n.hx, -n.hz); scene.add(camp); }
   }
   for (const p of d.players) if (p.id !== d.you) addPlayer(p);
   const meP = d.players.find(p => p.id === d.you);
@@ -186,6 +199,56 @@ function showWelcomeHelp() {
     store.set('seenHelp', true);
     UI.overlay(`<h1>⏳ 12 DAYS LEFT</h1><p>Your plane went down on a cursed island and the other passengers were turned to <b>stone</b>.<br>The rescue boat comes in <b>12 days</b>. Can you survive until then?</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
   }
+}
+
+// ------------------------------------------------------------ smoothness governor
+// Watches the frame rate and quietly turns detail down (or back up) so the game stays smooth.
+const QUALITY = [
+  { name: 'ultra', post: true, pr: 1.75, shadows: 'soft', near: 140, far: 480, cover: 190 },
+  { name: 'ultra-', post: true, pr: 1.25, shadows: 'soft', near: 125, far: 470, cover: 180 },
+  { name: 'fancy', post: false, pr: 1.25, shadows: 'pcf', near: 120, far: 440, cover: 160 },
+  { name: 'fancy-', post: false, pr: 1.0, shadows: 'pcf', near: 100, far: 380, cover: 130 },
+  { name: 'fast', post: false, pr: 1.0, shadows: 'off', near: 80, far: 320, cover: 110 },
+  { name: 'fast-', post: false, pr: 0.8, shadows: 'off', near: 60, far: 260, cover: 80 },
+  { name: 'potato', post: false, pr: 0.65, shadows: 'off', near: 45, far: 200, cover: 55 },
+];
+const gov = { level: 0, best: 0, frames: 0, time: 0, goodFor: 0, lockUntil: 0 };
+function applyQuality(level, first = false) {
+  level = Math.max(0, Math.min(QUALITY.length - 1, level));
+  const old = QUALITY[gov.level], q = QUALITY[level];
+  gov.level = level;
+  renderer.setPixelRatio(Math.min(q.pr, devicePixelRatio));
+  if (q.post && !G.post && G.allowPost) { try { G.post = new PostFX(renderer, scene, camera); } catch (e) { console.warn('post fx off', e); G.allowPost = false; } }
+  G.postOn = q.post && !!G.post;
+  const shadowsOn = q.shadows !== 'off';
+  const type = q.shadows === 'soft' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  if (first || renderer.shadowMap.enabled !== shadowsOn || (shadowsOn && renderer.shadowMap.type !== type)) {
+    renderer.shadowMap.enabled = shadowsOn; renderer.shadowMap.type = type;
+    if (world) {
+      const sz = q.shadows === 'soft' && level === 0 ? 4096 : 2048;
+      if (world.sun.shadow.mapSize.x !== sz) { world.sun.shadow.mapSize.set(sz, sz); world.sun.shadow.map?.dispose(); world.sun.shadow.map = null; }
+      if (!first) scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
+    }
+  }
+  if (world) { world.quality = { near: q.near, far: q.far, cover: q.cover }; world.lodT = 0; }
+  onResize();
+  if (!first && old !== q) console.info('graphics →', q.name);
+}
+function governQuality(rawDt) {
+  if (document.hidden || rawDt > 2 || G.cinematic || G.govOff) return;
+  gov.frames++; gov.time += rawDt;
+  if (gov.time < 1.5) return;
+  const fps = gov.frames / gov.time; gov.frames = 0; gov.time = 0;
+  G.fps = Math.round(fps);
+  const now = performance.now();
+  if (!gov.startAt) gov.startAt = now;
+  if (now - gov.startAt < 4000) return; // ignore the first moments while shaders warm up
+  gov.strikes = fps < 48 ? (gov.strikes || 0) + 1 : 0;
+  if ((gov.strikes >= 2 || fps < 25) && gov.level < QUALITY.length - 1) { applyQuality(gov.level + 1); gov.strikes = 0; gov.goodFor = 0; gov.lockUntil = now + 45000; }
+  else if (fps > 58) {
+    gov.goodFor += 1.5;
+    if (gov.goodFor > 8 && gov.level > gov.best && now > gov.lockUntil) { applyQuality(gov.level - 1); gov.goodFor = 0; gov.lockUntil = now + 4000; }
+  } else gov.goodFor = 0;
 }
 
 function onResize() {
@@ -239,6 +302,7 @@ function updateNpc(id, d) {
     if (n.model) { scene.remove(n.model); world.particles.burst(n.x, terrainHeight(n.x, n.z, G.seed) + 1.5, n.z, '#ffe066', 20, 5); }
     n.state = d.state; n.role = d.role; n.key = key;
     n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
+    if (d.state === 'stone') bakeGroup(n.model);
     n.model.rotation.order = 'YXZ';
     if (d.state === 'awake') { n.bar = hpBar(1.6); n.bar.position.y = 4.4; n.model.add(n.bar); } else n.bar = null;
     if (d.state === 'castaway') n.model.add(nameTag(`🏝️ ${n.name || 'Castaway'}`, '#ffe066'));
@@ -281,13 +345,14 @@ function addPlaced(p) {
   const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent()
     : p.type === 'turret' || p.type === 'laser' || p.type === 'arrow_turret' ? makeTurret(p.type === 'arrow_turret' ? 'arrow' : p.type === 'laser')
     : p.type === 'car' ? makeCar() : makeCrate();
+  if (p.type === 'campfire' || p.type === 'torch') model.userData.flame?.traverse(o => { o.userData.noBake = true; });
+  if (p.type === 'campfire' || p.type === 'torch' || p.type === 'tent' || p.type === 'crate') bakeGroup(model);
   if (p.type === 'car') { model.rotation.y = p.ry || 0; model.visible = !p.driver; }
   if (BUILDABLES[p.type]?.defense) { const bar = hpBar(2.2); bar.position.y = 3.9; bar.visible = false; model.add(bar); model.userData.hpBar = bar; model.userData.maxHp = BUILDABLES[p.type].hp; }
   model.position.set(p.x, p.y, p.z);
   if (p.type === 'tent') model.rotation.y = Math.atan2(G.base.x - p.x, G.base.z - p.z);
   if (p.type === 'campfire' || p.type === 'torch') {
-    const light = new THREE.PointLight(p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', 0, p.type === 'campfire' ? 18 : 12, 1.4);
-    light.position.y = p.type === 'campfire' ? 1.2 : 2.2; model.add(light); model.userData.light = light;
+    model.userData.light = { color: p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', distance: p.type === 'campfire' ? 18 : 12, dy: p.type === 'campfire' ? 1.2 : 2.2 };
   }
   if (p.type === 'campfire') {
     const dome = new THREE.Mesh(fieldGeo, new THREE.MeshBasicMaterial({ color: '#7be3ff', transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
@@ -311,7 +376,7 @@ function addPickup(p) {
   G.pickups.set(p.id, { data: p, model: g, label, t: Math.random() * 6 });
 }
 function addChest(c) {
-  const m = makeChest(c.washed);
+  const m = bakeGroup(makeChest(c.washed));
   m.position.set(c.x, terrainHeight(c.x, c.z, G.seed), c.z);
   m.rotation.y = Math.random() * 6;
   scene.add(m);
@@ -846,10 +911,11 @@ function blocked(x, z) {
 }
 
 // ------------------------------------------------------------ main loop
-let elapsed = 0, mapT = 0, lastNear = 0;
+let elapsed = 0, mapT = 0, lastNear = 0, cullT = 0;
 function frame() {
   requestAnimationFrame(frame);
-  const tnow = performance.now(); const dt = Math.min(0.05, (tnow - lastFrame) / 1000); lastFrame = tnow;
+  const tnow = performance.now(); const rawDt = (tnow - lastFrame) / 1000; const dt = Math.min(0.05, rawDt); lastFrame = tnow;
+  governQuality(rawDt);
   elapsed += dt;
   if (!G.cinematic) updateLocal(dt);
   // send position
@@ -888,6 +954,7 @@ function frame() {
     m.x += (m.tx - m.x) * k; m.y += (m.ty - m.y) * k; m.z += (m.tz - m.z) * k;
     let dr = m.tr - m.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; m.ry += dr * k;
     m.model.position.set(m.x, m.type === 'serpent' ? world.ocean.position.y - 0.4 : m.y, m.z); m.model.rotation.y = m.ry;
+    const au = m.model.userData.aura; if (au) world.light({ x: m.x, y: m.y + au.dy, z: m.z, color: au.color, intensity: au.intensity, distance: au.distance, pri: -1e8 });
     animateMonster(m.model, dt, elapsed + m.id.length, Math.hypot(m.x - ox, m.z - oz) > 0.01, !!m.atk);
     m.bar.visible = m.hp < m.maxHp;
     if (m.bar.visible) { m.bar.set(m.hp / m.maxHp); m.bar.quaternion.copy(camera.quaternion).premultiply(m.model.quaternion.clone().invert()); }
@@ -906,13 +973,29 @@ function frame() {
       animateCharacter(n.model, dt, { moving: Math.hypot(n.x - ox, n.z - oz) > 0.005, swing: Math.max(0, n.swingT) });
     }
   }
+  // things far away (past the fog) aren't drawn at all
+  cullT -= dt;
+  if (cullT <= 0) {
+    cullT = 0.25;
+    const R = (world.quality?.far ?? 470) * 0.55 + 40, R2 = R * R, cx = camera.position.x, cz = camera.position.z;
+    const near = (o) => { const dx = o.position.x - cx, dz = o.position.z - cz; return dx * dx + dz * dz < R2; };
+    for (const n of G.npcs.values()) if (n.model) n.model.visible = near(n.model);
+    for (const c of G.chests.values()) c.model.visible = near(c.model);
+    for (const c of G.camps || []) c.visible = near(c);
+    for (const p of G.pickups.values()) p.model.visible = near(p.model);
+    for (const p of G.placed.values()) if (p.data.type !== 'car') p.model.visible = near(p.model);
+  }
   // pickups bob
   for (const p of G.pickups.values()) { p.t += dt; p.model.position.y = p.data.y + Math.sin(p.t * 3) * 0.15; }
   // fire flicker + nearest lights only
-  const lights = [];
   for (const p of G.placed.values()) {
     const fl = p.model.userData.flame;
-    if (fl) { fl.scale.setScalar(0.85 + Math.sin(elapsed * 17 + p.data.x) * 0.12 + Math.random() * 0.06); lights.push([dist(p.data.x, p.data.z), p.model.userData.light]); }
+    if (fl) {
+      const fk = 0.85 + Math.sin(elapsed * 17 + p.data.x) * 0.12 + Math.random() * 0.06;
+      fl.scale.setScalar(fk);
+      const lt = p.model.userData.light;
+      if (lt && dist(p.data.x, p.data.z) < 70) world.light({ x: p.data.x, y: p.data.y + lt.dy, z: p.data.z, color: lt.color, distance: lt.distance, intensity: (world.isNight ? 2.2 : 0.6) * (0.9 + (fk - 0.85) * 0.8) });
+    }
   }
   for (const p of G.placed.values()) {
     const u = p.model.userData;
@@ -933,8 +1016,6 @@ function frame() {
     u.dome.scale.setScalar(1 + u.hitT * 0.06);
     u.bar.visible = up && f < 1; if (u.bar.visible) { u.bar.set(f); u.bar.quaternion.copy(camera.quaternion); }
   }
-  lights.sort((a, b) => a[0] - b[0]);
-  lights.forEach(([d, l], idx) => { l.intensity = idx < 8 && d < 70 ? (world.isNight ? 2.2 : 0.6) : 0; });
   // floating numbers
   for (let i = floaters.length - 1; i >= 0; i--) {
     const f = floaters[i];
@@ -1010,11 +1091,15 @@ function frame() {
   if (now - lastNear > 120) { updatePrompt(); lastNear = now; }
   UI.tickProgress();
   mapT += dt; if (mapT > 0.25) { mapT = 0; UI.drawMinimap(); }
+  const tu = performance.now();
   draw();
+  if (G.prof) { G.prof.upd += tu - tnow; G.prof.draw += performance.now() - tu; G.prof.n++; }
 }
 
+let shadowFrame = 0;
 function draw() {
-  if (G.post) {
+  if (renderer.shadowMap.enabled && (shadowFrame++ % 2 === 0 || G.cinematic)) renderer.shadowMap.needsUpdate = true;
+  if (G.post && G.postOn) {
     try { G.post.render(world, performance.now() / 1000); return; }
     catch (e) { console.warn('post fx failed, falling back', e); G.post = null; }
   }

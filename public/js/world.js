@@ -1,5 +1,7 @@
 // The island: terrain, ocean, sky, trees and rocks, building blocks, the tidal wave, particles.
 import * as THREE from 'three';
+import { mergeStatic, prepGeometry, vcMaterial, materialKey, bakeGroup } from './batch.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ISLAND_R, terrainHeight, isBeach, coastRadius, CELL, cellCenter, cellBase, cellKey, toCell, NIGHT_START, mulberry32, riverPaths, riverAt, baseHeight, pondList } from '../shared.js';
 import { mat, part, BLOCK_MATS, box } from './models.js';
 
@@ -79,6 +81,11 @@ export class World {
     const c = this.sun.shadow.camera, sr = ultra ? 70 : 50; c.left = -sr; c.right = sr; c.top = sr; c.bottom = -sr; c.near = 1; c.far = 260;
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.05; this.sun.shadow.radius = 3; this.sun.shadow.blurSamples = 12;
     s.add(this.sun); s.add(this.sun.target);
+    // A fixed set of point lights shared by every campfire, torch, lightning bolt and boss.
+    // Adding/removing lights forces every shader to be rebuilt (a big stutter), so the count never changes.
+    this.lightPool = [];
+    for (let k = 0; k < 6; k++) { const l = new THREE.PointLight('#ff9a3c', 0, 18, 1.4); this.scene.add(l); this.lightPool.push(l); }
+    this.lightReq = [];
     this.playerLight = new THREE.PointLight('#ffd9a0', 0, 14, 1.5);
     s.add(this.playerLight);
     // sun + moon discs
@@ -261,6 +268,7 @@ export class World {
         cl.add(b);
       }
       const a = rng() * Math.PI * 2, r = 80 + rng() * 720;
+      bakeGroup(cl);
       cl.position.set(Math.cos(a) * r, 70 + rng() * 40, Math.sin(a) * r);
       this.scene.add(cl); this.clouds.push(cl);
     }
@@ -277,7 +285,7 @@ export class World {
     }
     const htex = new THREE.DataTexture(hd, HN, HN, THREE.RGBAFormat);
     htex.magFilter = THREE.LinearFilter; htex.minFilter = THREE.LinearFilter; htex.needsUpdate = true;
-    const g = new THREE.PlaneGeometry(2000, 2000, 220, 220);
+    const g = new THREE.PlaneGeometry(2000, 2000, 160, 160);
     g.rotateX(-Math.PI / 2);
     this.oceanUniforms = {
       uTime: { value: 0 }, uHeight: { value: htex }, uRough: { value: 0 }, uLight: { value: 1 },
@@ -401,6 +409,7 @@ export class World {
     })();
     this.riverTex = tex;
     const m = new THREE.MeshLambertMaterial({ map: tex, color: '#9fd6ff', transparent: true, opacity: 0.85, depthWrite: false });
+    this.deco = [];
     this.buildPonds(m);
     this.buildBirds();
     for (const { pts } of riverPaths(this.seed)) {
@@ -427,17 +436,18 @@ export class World {
         if (k % 9 === 4) {
           const st = new THREE.Mesh(GEO.rock(0.45), mat('#8f8f88', { flatShading: true }));
           if (p.w < 0.8) return;
-          st.position.set(p.x, p.wl - 0.1, p.z); st.scale.set(1.3, 0.6, 1.1); st.castShadow = true; this.scene.add(st);
+          st.position.set(p.x, p.wl - 0.1, p.z); st.scale.set(1.3, 0.6, 1.1); st.castShadow = true; this.deco.push(st);
         }
         if (k % 3 === 0 && baseHeight(p.x, p.z, this.seed) > 0.8) {
           const side = rng() < 0.5 ? -1 : 1, b = pts[Math.min(pts.length - 1, k + 1)];
           let dx = b.x - p.x, dz = b.z - p.z; const l = Math.hypot(dx, dz) || 1;
           const off = (p.w + 1.6) * side, rx = p.x - dz / l * off, rz = p.z + dx / l * off;
           const reed = new THREE.Mesh(GEO.grass(), mat('#6f9a3a', { flatShading: true, side: THREE.DoubleSide }));
-          reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.4, 2.2, 1.4); this.scene.add(reed);
+          reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.4, 2.2, 1.4); this.deco.push(reed);
         }
       });
     }
+    this.decoMeshes = mergeStatic(this.scene, this.deco); this.deco = null;
   }
 
   buildPonds(m) {
@@ -450,14 +460,14 @@ export class World {
       for (let k = 0; k < 5; k++) {
         const a = rng() * 6.28, r = rng() * p.r * 0.7;
         const pad = new THREE.Mesh(new THREE.CircleGeometry(0.45 + rng() * 0.3, 8, 0.3, 5.6), mat('#3f9b3a', { side: THREE.DoubleSide }));
-        pad.rotation.x = -Math.PI / 2; pad.position.set(p.x + Math.cos(a) * r, p.wl + 0.03, p.z + Math.sin(a) * r); this.scene.add(pad);
-        if (k < 2) { const fl = new THREE.Mesh(GEO.flower(), mat('#ffc9de', { flatShading: true })); fl.position.set(pad.position.x, p.wl - 0.35, pad.position.z); this.scene.add(fl); }
+        pad.rotation.x = -Math.PI / 2; pad.position.set(p.x + Math.cos(a) * r, p.wl + 0.03, p.z + Math.sin(a) * r); this.deco.push(pad);
+        if (k < 2) { const fl = new THREE.Mesh(GEO.flower(), mat('#ffc9de', { flatShading: true })); fl.position.set(pad.position.x, p.wl - 0.35, pad.position.z); this.deco.push(fl); }
       }
       for (let k = 0; k < 9; k++) {
         const a = rng() * 6.28, r = p.r + 0.6 + rng() * 0.8;
         const reed = new THREE.Mesh(GEO.grass(), mat('#6f9a3a', { flatShading: true, side: THREE.DoubleSide }));
         const rx = p.x + Math.cos(a) * r, rz = p.z + Math.sin(a) * r;
-        reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.5, 2.6, 1.5); this.scene.add(reed);
+        reed.position.set(rx, this.h(rx, rz) - 0.1, rz); reed.scale.set(1.5, 2.6, 1.5); this.deco.push(reed);
       }
     }
   }
@@ -620,46 +630,93 @@ export class World {
     }
     return [];
   }
+  // Every tree/rock kind is baked into a couple of merged shapes (one per material type),
+  // drawn with instancing per 120 m patch of the island. Close patches get the full-detail
+  // shape, far patches a simpler one, and patches past the fog aren't drawn at all.
+  nodeKinds(type) {
+    this.kindCache ||= {};
+    if (this.kindCache[type]) return this.kindCache[type];
+    const kinds = new Map(), farParts = [];
+    const parts = this.nodeParts(type);
+    const sizes = parts.map((p) => {
+      if (!p.geo.boundingSphere) p.geo.computeBoundingSphere();
+      const sc = new THREE.Vector3().setFromMatrixScale(p.local);
+      return p.geo.boundingSphere.radius * Math.max(sc.x, sc.y, sc.z);
+    });
+    const biggest = Math.max(...sizes);
+    parts.forEach((p, i) => {
+      const key = materialKey(p.mat);
+      if (!kinds.has(key)) kinds.set(key, { mat: vcMaterial(p.mat), geos: [] });
+      const g = prepGeometry(p.geo, p.local, p.mat.color);
+      kinds.get(key).geos.push(g);
+      // the far-away version keeps only the big shapes, all in one plain material
+      if (p.mat.customProgramCacheKey?.() !== 'leafcard' && sizes[i] >= Math.min(0.42, biggest * 0.45)) farParts.push(g);
+    });
+    const out = { near: [...kinds.values()].map(k => ({ mat: k.mat, geo: mergeGeometries(k.geos, false) })),
+      far: farParts.length ? mergeGeometries(farParts, false) : null, farMat: FAR_MAT() };
+    this.kindCache[type] = out;
+    return out;
+  }
   setNodes(list) {
+    const CH = 120;
+    this.nodeChunks ||= [];
     const byType = {};
     for (const n of list) (byType[n.type] ||= []).push(n);
+    const col = new THREE.Color();
     for (const type in byType) {
-      const parts = this.nodeParts(type);
-      const arr = byType[type];
-      const meshes = parts.map(p => {
-        const im = new THREE.InstancedMesh(p.geo, p.mat, arr.length);
-        const col = new THREE.Color();
-        for (let k = 0; k < arr.length; k++) {
-          const r = hashRand(arr[k].x * 3.1 + arr[k].z * 1.7);
-          col.setHSL(0, 0, 1).multiplyScalar(0.86 + r * 0.24);
-          if (p.tint) col.offsetHSL((r - 0.5) * 0.04, 0, 0);
-          im.setColorAt(k, col);
-        }
-        im.castShadow = true; im.receiveShadow = true;
-        this.scene.add(im);
-        return im;
-      });
-      const set = { type, parts, meshes, list: arr };
-      this.nodeSets[type] = set;
-      arr.forEach((n, idx) => {
-        n.idx = idx; n.set = set;
-        const r = hashRand(n.x * 13.1 + n.z * 7.7);
-        n.base = new THREE.Matrix4().compose(new THREE.Vector3(n.x, this.h(n.x, n.z) - 0.05, n.z),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r * 6.28, 0)), new THREE.Vector3().setScalar(0.85 + r * 0.3));
-        this.nodes.set(n.id, n);
-        this.writeNode(n);
-      });
-      meshes.forEach(m => { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); });
+      const kinds = this.nodeKinds(type);
+      const chunks = new Map();
+      for (const n of byType[type]) {
+        const key = Math.floor(n.x / CH) + ',' + Math.floor(n.z / CH);
+        if (!chunks.has(key)) chunks.set(key, { cx: (Math.floor(n.x / CH) + 0.5) * CH, cz: (Math.floor(n.z / CH) + 0.5) * CH, list: [], near: [], far: [], same: [], all: [] });
+        chunks.get(key).list.push(n);
+      }
+      for (const ch of chunks.values()) {
+        const cnt = ch.list.length;
+        const sphere = new THREE.Sphere(new THREE.Vector3(ch.cx, 6, ch.cz), CH * 0.72 + 14);
+        const make = (geo, mat, cast) => {
+          const im = new THREE.InstancedMesh(geo, mat, cnt);
+          im.castShadow = cast; im.receiveShadow = true; im.boundingSphere = sphere.clone();
+          ch.list.forEach((n, i) => {
+            const r = hashRand(n.x * 3.1 + n.z * 1.7);
+            im.setColorAt(i, col.setScalar(0.86 + r * 0.24));
+          });
+          this.scene.add(im); ch.all.push(im);
+          return im;
+        };
+        for (const k of kinds.near) ch.near.push(make(k.geo, k.mat, true));
+        if (kinds.far) ch.far.push(make(kinds.far, kinds.farMat, false));
+        ch.list.forEach((n, idx) => {
+          n.idx = idx; n.chunk = ch;
+          const r = hashRand(n.x * 13.1 + n.z * 7.7);
+          n.base = new THREE.Matrix4().compose(new THREE.Vector3(n.x, this.h(n.x, n.z) - 0.05, n.z),
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r * 6.28, 0)), new THREE.Vector3().setScalar(0.85 + r * 0.3));
+          this.nodes.set(n.id, n);
+          this.writeNode(n);
+        });
+        this.nodeChunks.push(ch);
+      }
+    }
+    this.nodeVisT = 0;
+  }
+  // show the detailed trees close by, simple ones further out, nothing past the fog
+  updateNodeLod(force = false) {
+    if (!this.camPos || !this.nodeChunks) return;
+    const q = this.quality || { near: 125, far: 470 };
+    for (const ch of this.nodeChunks) {
+      const d = Math.hypot(ch.cx - this.camPos.x, ch.cz - this.camPos.z) - 120 * 0.71;
+      const near = d < q.near, far = d < q.far;
+      for (const m of ch.near) m.visible = near;
+      for (const m of ch.far) m.visible = !near && far;
+      for (const m of ch.same) m.visible = far;
     }
   }
   writeNode(n, extra = null) {
-    const set = n.set; const m4 = new THREE.Matrix4();
-    const base = extra ? n.base.clone().multiply(extra) : n.base;
-    set.parts.forEach((p, k) => {
-      if (!n.alive) m4.makeScale(0, 0, 0); else m4.multiplyMatrices(base, p.local);
-      set.meshes[k].setMatrixAt(n.idx, m4);
-      set.meshes[k].instanceMatrix.needsUpdate = true;
-    });
+    const m4 = this._wm || (this._wm = new THREE.Matrix4());
+    if (!n.alive) m4.makeScale(0, 0, 0);
+    else if (extra) m4.multiplyMatrices(n.base, extra);
+    else m4.copy(n.base);
+    for (const im of n.chunk.all) { im.setMatrixAt(n.idx, m4); im.instanceMatrix.needsUpdate = true; }
   }
   setNodeAlive(id, alive, shake) {
     const n = this.nodes.get(id);
@@ -822,9 +879,10 @@ export class World {
       this.scene.background.lerp(new THREE.Color('#3a4250'), k * 0.75);
       this.skyU.top.value.lerp(new THREE.Color('#2c323d'), k * 0.85); this.skyU.horizon.value.lerp(new THREE.Color('#4a525e'), k * 0.85); this.skyU.glow.value *= 1 - k;
       this.scene.fog.color.copy(this.scene.background);
-      this.scene.fog.far = 520 - k * 380; this.scene.fog.near = 120 - k * 100;
+      const ff = Math.min(520, (this.quality?.far ?? 470) + 50);
+      this.scene.fog.far = ff - k * (ff - 140); this.scene.fog.near = ff * 0.23 - k * ff * 0.19;
       this.hemi.intensity *= 1 - k * 0.45; this.sun.intensity *= 1 - k * 0.7;
-    } else { this.scene.fog.far = 520; this.scene.fog.near = 120; }
+    } else { const ff = Math.min(520, (this.quality?.far ?? 470) + 50); this.scene.fog.far = ff; this.scene.fog.near = ff * 0.23; }
     this.rain.visible = k > 0.15;
     if (this.rain.visible) {
       const pos = this.rain.geometry.attributes.position.array;
@@ -845,26 +903,51 @@ export class World {
     for (let h = 90; h > y; h -= 6 + Math.random() * 6) { pts.push(new THREE.Vector3(px, h, pz)); px += (Math.random() - 0.5) * 5; pz += (Math.random() - 0.5) * 5; }
     pts.push(new THREE.Vector3(x, y, z));
     const bolt = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#f4f7ff', fog: false }));
-    const glow = new THREE.PointLight('#cfe0ff', 40, 60, 1.5); glow.position.set(x, y + 4, z);
-    this.scene.add(bolt, glow);
+    const glow = { x, y: y + 4, z, color: '#cfe0ff', intensity: 40, distance: 60, until: performance.now() + 220 };
+    (this.flashes ||= []).push(glow);
+    this.scene.add(bolt);
     this.flash = 1;
     this.particles.burst(x, y + 0.5, z, '#fff3b0', 30, 8, 0.7, 1.5);
     this.particles.burst(x, y + 0.5, z, '#9ec5ff', 20, 6, 0.6);
-    setTimeout(() => { this.scene.remove(bolt, glow); bolt.geometry.dispose(); }, 220);
+    setTimeout(() => { this.scene.remove(bolt); bolt.geometry.dispose(); }, 220);
+  }
+
+  // ask for a light this frame: {x, y, z, color, intensity, distance}; the closest ones win the pool
+  light(req) { this.lightReq.push(req); }
+  assignLights() {
+    const now = performance.now();
+    if (this.flashes) { this.flashes = this.flashes.filter(f => f.until > now); for (const f of this.flashes) this.lightReq.push({ ...f, pri: -1e9 }); }
+    const c = this.camPos || { x: 0, z: 0 };
+    for (const r of this.lightReq) r.d = r.pri ?? ((r.x - c.x) ** 2 + (r.z - c.z) ** 2);
+    this.lightReq.sort((a, b) => a.d - b.d);
+    this.lightPool.forEach((l, k) => {
+      const r = this.lightReq[k];
+      if (!r) { l.intensity = 0; return; }
+      l.position.set(r.x, r.y, r.z); l.color.set(r.color); l.intensity = r.intensity; l.distance = r.distance;
+    });
+    this.lightReq.length = 0;
   }
 
   update(dt, t) {
     this.oceanUniforms.uTime.value = t;
+    this.assignLights();
     const ou = this.oceanUniforms;
     ou.uSkyTop.value.copy(this.skyU.top.value); ou.uSkyHor.value.copy(this.skyU.horizon.value);
     ou.uSunDir.value.copy(this.isNight ? this.moonDir || this.skyU.sunDir.value : this.skyU.sunDir.value);
-    ou.uSunCol.value.copy(this.isNight ? new THREE.Color('#9fb4ff') : this.skyU.sunColor.value);
+    if (this.isNight) ou.uSunCol.value.set('#9fb4ff'); else ou.uSunCol.value.copy(this.skyU.sunColor.value);
     ou.uDay.value = this.isNight ? 0.25 * (1 - (this.stormLevel || 0)) : this.skyU.glow.value;
     ou.uLight.value = this.lightLevel ?? 1; ou.uRough.value = this.stormLevel || 0;
     this.terrainU.uSea.value = this.ocean.position.y; this.terrainU.uTime.value = t;
     this.terrainU.uWet.value += (Math.min(1, (this.stormLevel || 0) * 1.3) - this.terrainU.uWet.value) * Math.min(1, dt * ((this.stormLevel || 0) > 0.2 ? 0.15 : 0.03));
     if (this.riverTex) this.riverTex.offset.y = -t * 0.35;
-    if (this.camPos) for (const im of this.coverChunks) im.visible = Math.hypot(im.userData.cx - this.camPos.x, im.userData.cz - this.camPos.z) < (this.fast ? 130 : 190);
+    this.lodT = (this.lodT || 0) - dt;
+    if (this.camPos && this.lodT <= 0) {
+      this.lodT = 0.2;
+      const cr = this.quality?.cover ?? (this.fast ? 130 : 190);
+      for (const im of this.coverChunks) im.visible = Math.hypot(im.userData.cx - this.camPos.x, im.userData.cz - this.camPos.z) < cr;
+      for (const m of this.decoMeshes || []) m.visible = m.geometry.boundingSphere.center.distanceTo(this.camPos) - m.geometry.boundingSphere.radius < (this.quality?.far ?? 470);
+      this.updateNodeLod();
+    }
     this.updateBirds?.(dt, t);
     for (const cl of this.clouds) { cl.position.x += dt * 1.6; if (cl.position.x > 850) cl.position.x = -850; }
     this.ocean.position.y += (this.seaLevel - this.ocean.position.y) * Math.min(1, dt * 0.5);
@@ -903,6 +986,8 @@ function swayMat(color, opts = {}, mode = 'leaf', strength = 0.09) {
   return m;
 }
 
+let farMat = null;
+const FAR_MAT = () => farMat || (farMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 let leafTex = null;
 function leafTexture() {
   if (leafTex) return leafTex;
@@ -924,7 +1009,7 @@ function leafTexture() {
 const leafCache = new Map();
 function leafCardMat(color) {
   if (leafCache.has(color)) return leafCache.get(color);
-  const m = new THREE.MeshLambertMaterial({ color, map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: new THREE.Color(color).multiplyScalar(0.14) });
+  const m = new THREE.MeshLambertMaterial({ color, map: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide, emissive: '#16240e' });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = WIND;
     sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>

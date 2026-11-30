@@ -224,12 +224,14 @@ export class Life {
     m.opacity += ((day ? 0.75 : 0) - m.opacity) * Math.min(1, dt);
     if (m.opacity < 0.02) return;
     const pos = this.pollen.geometry.attributes.position.array;
+    this.pf = (this.pf || 0) + 1;
     this.pollenData.forEach((d, i) => {
       d.p += dt;
       d.x += (Math.sin(d.p * 0.4) * 0.25 + wind * 1.2) * dt; d.y += Math.sin(d.p * 0.7) * 0.12 * dt; d.z += Math.cos(d.p * 0.5) * 0.25 * dt;
       if (d.x > 18) d.x -= 36; if (d.x < -18) d.x += 36; if (d.z > 18) d.z -= 36; if (d.z < -18) d.z += 36;
       const x = focus.x + d.x, z = focus.z + d.z;
-      pos[i * 3] = x; pos[i * 3 + 1] = this.world.h(x, z) + 0.3 + d.y; pos[i * 3 + 2] = z;
+      if (d.gy === undefined || (i + this.pf) % 6 === 0) d.gy = this.world.h(x, z);
+      pos[i * 3] = x; pos[i * 3 + 1] = d.gy + 0.3 + d.y; pos[i * 3 + 2] = z;
     });
     this.pollen.geometry.attributes.position.needsUpdate = true;
   }
@@ -253,7 +255,7 @@ export class Life {
       w.x = x; w.z = z; w.side = -w.side;
       if (isBeach(x, z, this.seed) && this.world.h(x, z) > this.world.ocean.position.y + 0.05 && !isRiver(x, z, this.seed)) {
         const ox = Math.cos(heading) * 0.2 * w.side, oz = -Math.sin(heading) * 0.2 * w.side;
-        this.feet.push({ x: x + ox, z: z + oz, a: heading, t: 0 });
+        this.feet.push({ x: x + ox, z: z + oz, y: this.world.h(x + ox, z + oz), a: heading, t: 0 });
         if (this.feet.length > this.footMax) this.feet.shift();
       }
     }
@@ -265,13 +267,12 @@ export class Life {
     const c = new THREE.Color();
     for (let i = this.feet.length - 1; i >= 0; i--) {
       const f = this.feet[i]; f.t += dt;
-      const y = this.world.h(f.x, f.z);
-      if (f.t > 45 || y < sea + 0.25) this.feet.splice(i, 1); // the tide washes them away
+      if (f.t > 45 || f.y < sea + 0.25) this.feet.splice(i, 1); // the tide washes them away
     }
     for (const f of this.feet) {
       const fade = f.t > 35 ? 1 - (f.t - 35) / 10 : 1;
       this.q.setFromAxisAngle(this.v.set(0, 1, 0), f.a + Math.PI); this.s.set(1, 1, 1);
-      this.m4.compose(this.v.set(f.x, this.world.h(f.x, f.z) + 0.1, f.z), this.q, this.s);
+      this.m4.compose(this.v.set(f.x, f.y + 0.1, f.z), this.q, this.s);
       this.footMesh.setMatrixAt(k, this.m4); this.footMesh.setColorAt(k, c.setScalar(Math.max(0, fade))); k++;
     }
     this.footMesh.count = k;

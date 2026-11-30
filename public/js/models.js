@@ -320,7 +320,7 @@ export function makeMonster(type, boss = false) {
     b.add(legL, legR);
     // ragged cape
     const cape = part(1.6, 2.6, 0.08, '#120f16', 0, 2.1, -0.5); body.add(cape);
-    const aura = new THREE.PointLight('#ff3b3b', 6, 14, 1.5); aura.position.set(0, 3.5, 1); b.add(aura);
+    g.userData.aura = { color: '#ff3b3b', intensity: 6, distance: 26, dy: 3.5 * 3.2 };
     anim = { boss: true, armL, armR, legL, legR, body, head };
   }
   g.userData.anim = anim;
