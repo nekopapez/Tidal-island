@@ -16,11 +16,11 @@ function run(room, seconds) { for (let t = 0; t < seconds; t += 0.1) room.tick(0
 test('world generates with resources, caves, passengers', () => {
   const { room } = mkRoom();
   assert.ok(room.nodes.size > 400);
-  assert.equal(room.passengers.filter(n => n.state === 'stone').length, 30);
+  assert.equal(room.passengers.filter(n => n.state === 'stone').length, 42);
   assert.equal(room.passengers.filter(n => n.kind === 'castaway').length, 20);
   // a big disaster every 7 days
   assert.deepEqual(room.schedule.map(d => d.day), [7]);
-  assert.equal(room.caves.length, 5);
+  assert.equal(room.caves.length, 6);
   assert.ok([...room.blocks.values()].every(b => b.type === 'bedrock'));
 });
 
@@ -90,9 +90,10 @@ test('tidal wave: no shelter = swept away, strong wall = survived', () => {
   b.x = a.x + 30; b.z = a.z + 30;
   for (const p of [a, b]) p.y = room.ground(p.x, p.z);
   room.waveDir = { name: 'NORTH', vx: 0, vz: 1 };
-  wall(room, a, room.waveDir, 3, 'iron_block');
+  wall(room, a, room.waveDir, 4, 'iron_block');
   room.activeDisaster = 'tsunami'; room.startWave();
   assert.ok(room.wave);
+  assert.equal(room.wave.height, 4, 'first tsunami is 8 meters tall');
   for (let k = 0; k < 400 && room.wave; k++) { a.food = b.food = a.water = b.water = 100; room.tick(0.1); }
   assert.equal(room.wave, null);
   assert.equal(room.disastersSurvived, 1);
@@ -109,7 +110,7 @@ test('a big later tsunami smashes a single wood wall and drops scraps', () => {
   room.waveDir = { name: 'EAST', vx: -1, vz: 0 };
   wall(room, a, room.waveDir, 3, 'wood_block');
   room.activeDisaster = 'tsunami'; room.startWave();
-  assert.equal(room.wave.height, 5, 'waves get bigger');
+  assert.equal(room.wave.height, 6, 'waves get bigger');
   for (let k = 0; k < 400; k++) { a.food = a.water = 100; room.tick(0.1); if (!room.wave) break; }
   assert.equal(a.survived, 0, 'flimsy wood did not hold');
   assert.ok([...room.pickups.values()].some(pk => pk.item === 'wood'));
@@ -126,7 +127,7 @@ test('surviving 12 days brings the rescue speedboat and escaping wins', () => {
   assert.ok(a.tools.includes('speedboat'));
   // walk to the water
   const ang = room.crash.angle;
-  for (let r = 200; r < 380; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
+  for (let r = 240; r < 450; r += 1) { a.x = Math.cos(ang) * r; a.z = Math.sin(ang) * r; if (room.nearWater(a)) break; }
   room.handle('a', 'interact', { kind: 'escape' });
   assert.ok(a.escaped);
   assert.ok(sent.some(s => s[1] === 'victory'));

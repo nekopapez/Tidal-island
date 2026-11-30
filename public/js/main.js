@@ -130,7 +130,7 @@ function onInit(d) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+  camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2400);
   onResize(); addEventListener('resize', onResize);
   world = new World(scene, d.seed, { fast });
   G.world = world;

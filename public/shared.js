@@ -1,8 +1,8 @@
 // Shared game rules and world math, used by both the server and the browser.
 
 export const CELL = 2;               // size of one building block (world units)
-export const ISLAND_R = 290;         // average island radius
-export const ISLAND_LIMIT = 340;     // how far out players can swim
+export const ISLAND_R = 350;         // average island radius
+export const ISLAND_LIMIT = 410;     // how far out players can swim
 export const BEACH_T = 0.9;          // fraction of the radius where the beach starts
 export const GAME_NAME = '12 Days Left';
 export const GAME_DAYS = 12;        // survive 12 days and the rescue speedboat comes
@@ -53,7 +53,7 @@ export const BACKPACK_SLOTS = 200;   // with a backpack
 export const FIELD_RADIUS = 8;       // campfire force field size
 export const FIELD_HP = 100;         // force field health; every monster hit takes 1
 export const STASH_RANGE = 30;       // crafting/building can use the team stash within this range
-export const MAX_PASSENGERS = 30;   // stone passengers around the crash
+export const MAX_PASSENGERS = 42;   // stone passengers around the crash
 export const CASTAWAYS = 20;         // friendly castaways all over the island
 export const RECRUIT_COST = { wood: 5, stone: 2 };
 export const TENT_RADIUS = 3.2;      // how close you must be to a tent to stay dry
@@ -236,7 +236,7 @@ export const SEA_LEVEL = 0;
 // ---------- Rivers ----------
 // Streams run from the mountain down to the sea, with teeny creeks feeding into them.
 const riverCache = new Map();
-const RG = 2, RMIN = -370, RN = 370; // distance grid: 2-unit cells covering the island
+const RG = 2, RMIN = -440, RN = 440; // distance grid: 2-unit cells covering the island
 export function riverPaths(seed) { return riverData(seed).paths; }
 function riverData(seed) {
   let data = riverCache.get(seed);

@@ -90,11 +90,11 @@ export class Room {
 
     // Caves (domes of unbreakable rock with ores inside)
     this.caves = [];
-    for (let c = 0; c < 5; c++) {
+    for (let c = 0; c < 6; c++) {
       let x, z, tries = 0;
       do {
         const a = crashAngle + Math.PI * (0.55 + c * 0.45) + (rng() - 0.5) * 0.4;
-        const r = 70 + rng() * 130;
+        const r = 80 + rng() * 160;
         x = Math.cos(a) * r; z = Math.sin(a) * r; tries++;
       } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 65 * 65) || riverAt(x, z, this.seed).d < 16));
       const entrance = Math.atan2(-z, -x) + (rng() - 0.5); // roughly faces island center
@@ -124,18 +124,18 @@ export class Room {
       const id = this.id('n');
       this.nodes.set(id, { id, type, x: p.x, z: p.z, hp: NODE_TYPES[type].hp, alive: true, respawnAt: 0 });
     };
-    for (let i = 0; i < 760; i++) addNode('small_tree', randomLand(false));
-    for (let i = 0; i < 450; i++) addNode('big_tree', randomLand(false));
-    for (let i = 0; i < 190; i++) addNode('palm', randomLand(true));
-    for (let i = 0; i < 330; i++) addNode('bush', randomLand(false));
-    for (let i = 0; i < 520; i++) addNode('leaf_bush', randomLand(false));
+    for (let i = 0; i < 980; i++) addNode('small_tree', randomLand(false));
+    for (let i = 0; i < 580; i++) addNode('big_tree', randomLand(false));
+    for (let i = 0; i < 230; i++) addNode('palm', randomLand(true));
+    for (let i = 0; i < 420; i++) addNode('bush', randomLand(false));
+    for (let i = 0; i < 660; i++) addNode('leaf_bush', randomLand(false));
     // pine forest up on the mountain and hills
-    for (let i = 0, t = 0; i < 230 && t < 5000; t++) {
+    for (let i = 0, t = 0; i < 290 && t < 6000; t++) {
       const q = randomLand(false);
       if (q && this.ground(q.x, q.z) > 5.5) { addNode('pine', q); i++; }
     }
-    for (let i = 0; i < 200; i++) addNode('rock', randomLand(rng() < 0.4));
-    for (let i = 0; i < 180; i++) addNode('boulder', randomLand(false));
+    for (let i = 0; i < 250; i++) addNode('rock', randomLand(rng() < 0.4));
+    for (let i = 0; i < 230; i++) addNode('boulder', randomLand(false));
     // a few starter resources close to camp
     for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
@@ -153,7 +153,7 @@ export class Room {
     // Stone passengers around the crash site
     for (let k = 0; k < MAX_PASSENGERS; k++) {
       const a = crashAngle + Math.PI + (rng() - 0.5) * 2.8;
-      const r = 6 + rng() * 22;
+      const r = 6 + rng() * 30;
       let x = this.crash.x + Math.cos(a) * r, z = this.crash.z + Math.sin(a) * r;
       if (this.ground(x, z) < 0.2) { x = this.base.x + (rng() - 0.5) * 16; z = this.base.z + (rng() - 0.5) * 16; }
       this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: NPC_HP, owner: null });
@@ -167,7 +167,7 @@ export class Room {
       if (!p) continue;
       this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: NPC_HP, owner: null });
     }
-    for (let k = 0; k < 34; k++) this.spawnChest(false);
+    for (let k = 0; k < 42; k++) this.spawnChest(false);
     this.randomLand = randomLand;
   }
 
@@ -1641,7 +1641,7 @@ export class Room {
   startWave() {
     this.tsunamis = (this.tsunamis || 0) + 1;
     const n = this.tsunamis;
-    const st = { height: Math.min(6, 2 + n), force: 220 + 160 * (n - 1) }; // huge, and bigger every time
+    const st = { height: Math.min(8, 3 + n), force: 300 + 180 * (n - 1) }; // gigantic, and bigger every time
     const dir = this.waveDir || { name: 'NORTH', vx: 0, vz: 1 };
     const span = ISLAND_LIMIT + 20;
     this.wave = {
