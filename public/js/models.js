@@ -414,6 +414,7 @@ export function makeStashChest() {
 
 // defenses: turrets fire bolts, lasers fire red beams
 export function makeTurret(laser = false) {
+  if (laser === 'arrow') return makeBowTurret();
   const g = new THREE.Group();
   g.add(part(1.4, 0.4, 1.4, '#5c5f66', 0, 0.2, 0));
   g.add(part(0.6, 1.6, 0.6, laser ? '#3b3f52' : '#6b5b45', 0, 1.2, 0));
@@ -427,6 +428,43 @@ export function makeTurret(laser = false) {
   }
   const label = textSprite(laser ? '🔆 Laser' : '🗼 Turret', { size: 22 }); label.position.y = 3.4; g.add(label);
   g.userData.head = head;
+  return g;
+}
+
+// a wooden tower with a big crossbow on top
+export function makeBowTurret() {
+  const g = new THREE.Group();
+  for (const [x, z] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) g.add(part(0.2, 2.2, 0.2, '#7a5230', x, 1.1, z));
+  g.add(part(1.6, 0.2, 1.6, '#8b5a2b', 0, 2.2, 0));
+  const head = new THREE.Group(); head.position.y = 2.6; g.add(head);
+  head.add(part(0.3, 0.3, 1.6, '#6b4423', 0, 0, 0.2));
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.07, 5, 14, Math.PI), mat('#4a2f17'));
+  bow.position.set(0, 0, 0.9); bow.rotation.x = Math.PI / 2; head.add(bow);
+  head.add(part(1.6, 0.02, 0.02, '#eee', 0, 0, 0.9), part(0.05, 0.05, 1.2, '#c9a66b', 0, 0.1, 0.6));
+  const label = textSprite('🏹 Bow Turret', { size: 22 }); label.position.y = 3.7; g.add(label);
+  g.userData.head = head;
+  return g;
+}
+
+// a monster-smashing buggy you can drive
+export function makeCar() {
+  const g = new THREE.Group();
+  const red = '#e03131', dark = '#222';
+  g.add(part(2.4, 0.7, 4.0, red, 0, 0.95, 0));
+  g.add(part(2.2, 0.5, 1.6, '#c92a2a', 0, 1.5, 0.8));                      // hood
+  g.add(part(2.0, 0.08, 1.8, '#ffd43b', 0, 1.36, -0.9));                     // seat area
+  for (const x of [-1.0, 1.0]) for (const z of [-0.2, -1.6]) g.add(part(0.1, 1.3, 0.1, '#adb5bd', x, 1.9, z)); // roll cage
+  g.add(part(2.1, 0.1, 1.5, '#adb5bd', 0, 2.55, -0.9));
+  g.add(part(1.6, 0.18, 0.2, '#ffd43b', 0, 2.65, -0.15));                    // light bar
+  for (const [x, z] of [[-1.3, 1.4], [1.3, 1.4], [-1.3, -1.4], [1.3, -1.4]]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 12), mat(dark)); w.rotation.z = Math.PI / 2; w.position.set(x, 0.62, z); w.castShadow = true; g.add(w);
+    g.add(part(0.52, 0.25, 0.25, '#888', x, 0.62, z));
+  }
+  // spiked ram on the front
+  g.add(part(2.6, 0.4, 0.3, '#868e96', 0, 0.9, 2.1));
+  for (let k = 0; k < 5; k++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.6, 5), mat('#dee2e6')); sp.rotation.x = Math.PI / 2; sp.position.set(-1.0 + k * 0.5, 0.9, 2.5); g.add(sp); }
+  for (const x of [-0.7, 0.7]) g.add(new THREE.Mesh(box(0.35, 0.25, 0.05), new THREE.MeshBasicMaterial({ color: '#fff9c4' })).translateX(x).translateY(1.15).translateZ(2.01));
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
 

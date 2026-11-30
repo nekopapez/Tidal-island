@@ -3,7 +3,7 @@ import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_C
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
-  makeStashChest, makePlaneWreck, makeLeanTo, makeTent, makeTurret, textSprite, emojiSprite, mat, BLOCK_MATS, box,
+  makeStashChest, makePlaneWreck, makeLeanTo, makeTent, makeTurret, makeCar, textSprite, emojiSprite, mat, BLOCK_MATS, box,
 } from './models.js';
 import * as UI from './ui.js';
 import { Intro, Sound } from './intro.js';
@@ -190,6 +190,11 @@ function onResize() {
 }
 
 // ------------------------------------------------------------ entities
+function rideCar(model, on) {
+  if (on && !model.userData.car) { const c = makeCar(); c.scale.setScalar(1 / model.scale.x); c.position.y = -0.55 / model.scale.x; model.add(c); model.userData.car = c; }
+  if (model.userData.car) model.userData.car.visible = on;
+  model.userData.parts.legL.visible = model.userData.parts.legR.visible = !on;
+}
 function nameTag(text, color = '#fff') { const s = textSprite(text, { size: 30, color, bg: 'rgba(0,0,0,0.35)', scale: 0.014 }); s.position.y = 3.6; return s; }
 function hpBar(w = 1.6) {
   const g = new THREE.Group();
@@ -223,13 +228,14 @@ function npcLook(id) {
 function updateNpc(id, d) {
   let n = G.npcs.get(id);
   if (!n) { n = { id, x: d.x, z: d.z, ry: d.ry, tx: d.x, tz: d.z, tr: d.ry, kind: d.kind || (id[0] === 'c' ? 'castaway' : 'passenger'), name: d.name }; G.npcs.set(id, n); }
-  n.tx = d.x; n.tz = d.z; n.tr = d.ry; n.hp = d.hp; n.busy = d.busy; n.carrying = d.carrying;
+  n.tx = d.x; n.tz = d.z; n.tr = d.ry; n.hp = d.hp; n.busy = d.busy; n.carrying = d.carrying; n.maxHp = d.maxHp || 20;
   const key = d.state + ':' + d.role;
   if (n.key !== key) {
     if (n.model) { scene.remove(n.model); world.particles.burst(n.x, terrainHeight(n.x, n.z, G.seed) + 1.5, n.z, '#ffe066', 20, 5); }
     n.state = d.state; n.role = d.role; n.key = key;
     n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
     n.model.rotation.order = 'YXZ';
+    if (d.state === 'awake') { n.bar = hpBar(1.6); n.bar.position.y = 4.4; n.model.add(n.bar); } else n.bar = null;
     if (d.state === 'castaway') n.model.add(nameTag(`🏝️ ${n.name || 'Castaway'}`, '#ffe066'));
     else if (d.state !== 'stone') {
       setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : d.role === 'archer' ? 'bow' : 'axe');
@@ -259,6 +265,7 @@ const fieldGeo = new THREE.SphereGeometry(FIELD_RADIUS, 32, 14, 0, Math.PI * 2, 
 function addPlaced(p) {
   const old = G.placed.get(p.id);
   if (old && old.model.userData.hpBar) { old.data = p; return; }
+  if (old && p.type === 'car') { old.data = p; old.model.position.set(p.x, p.y, p.z); old.model.rotation.y = p.ry || 0; old.model.visible = !p.driver; return; }
   if (old && p.type === 'campfire' && old.model.userData.dome) {
     // just a force-field update: keep the model, change the dome
     old.data = p;
@@ -267,7 +274,9 @@ function addPlaced(p) {
   }
   if (old) scene.remove(old.model);
   const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent()
-    : p.type === 'turret' || p.type === 'laser' ? makeTurret(p.type === 'laser') : makeCrate();
+    : p.type === 'turret' || p.type === 'laser' || p.type === 'arrow_turret' ? makeTurret(p.type === 'arrow_turret' ? 'arrow' : p.type === 'laser')
+    : p.type === 'car' ? makeCar() : makeCrate();
+  if (p.type === 'car') { model.rotation.y = p.ry || 0; model.visible = !p.driver; }
   if (BUILDABLES[p.type]?.defense) { const bar = hpBar(2.2); bar.position.y = 3.9; bar.visible = false; model.add(bar); model.userData.hpBar = bar; model.userData.maxHp = BUILDABLES[p.type].hp; }
   model.position.set(p.x, p.y, p.z);
   if (p.type === 'tent') model.rotation.y = Math.atan2(G.base.x - p.x, G.base.z - p.z);
@@ -407,25 +416,27 @@ function onSnap(s) {
   G.clock = s.c;
   const seen = new Set();
   for (const a of s.p) {
-    const [id, x, y, z, ry, anim, hp, sel, down, cooking, fishing] = a;
+    const [id, x, y, z, ry, anim, hp, sel, down, cooking, fishing, driving] = a;
     if (id === G.you) { G.meDown = !!down; G.meSel = sel; continue; }
     let p = G.players.get(id);
     if (!p) continue;
-    Object.assign(p, { tx: x, ty: y, tz: z, tr: ry, anim, hp, sel, down: !!down, cooking, fishing });
+    Object.assign(p, { tx: x, ty: y, tz: z, tr: ry, anim, hp, sel, down: !!down, cooking, fishing, driving: !!driving });
   }
   for (const a of s.m) {
-    const [id, type, x, y, z, ry, hp, maxHp, atk, boss] = a;
+    const [id, type, x, y, z, ry, hp, maxHp, atk, boss, size] = a;
     seen.add(id);
     let m = G.monsters.get(id) || addMonster(id, type, !!boss);
     if (m.new) { m.x = x; m.y = y; m.z = z; m.new = false; }
     Object.assign(m, { tx: x, ty: y, tz: z, tr: ry, hp, maxHp, atk });
+    if (size && m.size !== size) { m.size = size; m.model.scale.setScalar(size); }
   }
   for (const [id, m] of G.monsters) if (!seen.has(id)) { scene.remove(m.model); G.monsters.delete(id); }
   for (const a of s.n) {
-    const [id, x, z, ry, state, role, hp, carrying, busy] = a;
-    updateNpc(id, { x, z, ry, state, role, hp, carrying, busy });
+    const [id, x, z, ry, state, role, hp, carrying, busy, maxHp] = a;
+    updateNpc(id, { x, z, ry, state, role, hp, carrying, busy, maxHp });
   }
   UI.renderClock(s.c);
+  const up = JSON.stringify(s.c.upgrades); if (up !== G.lastUp) { G.lastUp = up; if (G.panel === 'upgrades') UI.refreshPanel(); }
   world.seaLevel = s.c.dir && !s.c.wave ? -1.8 : 0;
 }
 
@@ -449,6 +460,7 @@ function bindInput() {
     else if (k === 'c') UI.togglePanel('craft');
     else if (k === 'i' || k === 'tab') { UI.togglePanel('bag'); e.preventDefault(); }
     else if (k === 'h') UI.togglePanel('help');
+    else if (k === 'u') UI.togglePanel('upgrades');
     else if (k === 'b') G.toggleBuild();
     else if (k === 'x' && G.buildMode) demolish();
     else if (k === 'escape') { if (G.buildMode) G.toggleBuild(); UI.closePanel(); UI.hideOverlay(); }
@@ -615,6 +627,7 @@ function useSelected() {
 }
 function interact(which) {
   if (!G.me || G.meDown) return;
+  if (G.me.driving) return G.send('interact', { kind: 'park' });
   const t = G.target;
   if (t) {
     if (t.kind === 'chest') return G.send('interact', { kind: 'chest', id: t.obj.data.id });
@@ -625,6 +638,8 @@ function interact(which) {
       return G.send('interact', { kind: 'role', id: t.obj.id });
     }
     if (t.kind === 'stash' || t.kind === 'crate') return UI.openPanel('stash');
+    if (t.kind === 'car') return G.send('interact', { kind: 'drive', id: t.obj.data.id });
+    if (BUILDABLES[t.kind]?.defense) return UI.openPanel('upgrades');
     if (t.kind === 'campfire' && Object.keys(G.me.inv).some(k => ITEMS[k]?.cooksTo)) return G.send('interact', { kind: 'cook', item: G.me.selected });
     if (t.kind === 'campfire' && (t.obj.data.field ?? FIELD_HP) < FIELD_HP) return G.send('interact', { kind: 'feed_fire' });
   }
@@ -641,6 +656,7 @@ function interact(which) {
 }
 
 function updatePrompt() {
+  if (G.me?.driving) { const pr = $('#prompt'); const h = `🚙 Driving! Ram into monsters · ${isTouch ? 'Tap <kbd>E</kbd>' : '<kbd>E</kbd>'} to get out`; if (pr.dataset.h !== h) { pr.dataset.h = h; pr.innerHTML = h; pr.style.display = 'block'; } $('#target').style.display = 'none'; G.target = null; return; }
   const t = G.target = G.buildMode ? null : findTarget();
   const pr = $('#prompt'), tg = $('#target');
   let html = '', tgt = '';
@@ -666,6 +682,8 @@ function updatePrompt() {
         html = `${ROLE_LABEL[t.obj.role] || ROLE_LABEL.worker} · <kbd>E</kbd> switch to ${ROLE_LABEL[next]}`;
       }
     } else if (t.kind === 'stash' || t.kind === 'crate') html = '<kbd>E</kbd> Open the 📦 Team Stash';
+    else if (t.kind === 'car') html = t.obj.data.driver ? '🚙 Someone is driving this car' : '<kbd>E</kbd> Drive the 🚙 Monster Car (ram monsters!)';
+    else if (BUILDABLES[t.kind]?.defense) html = `${BUILDABLES[t.kind].icon} ${BUILDABLES[t.kind].name} · level ${G.clock?.upgrades?.[t.kind] || 1} · ${Math.round(t.obj.data.hp)} health · <kbd>E</kbd> Upgrade`;
     else if (t.kind === 'campfire') {
       const fld = t.obj.data.field ?? FIELD_HP;
       html = Object.keys(G.me?.inv || {}).some(k => ITEMS[k]?.cooksTo) ? '<kbd>E</kbd> Cook food / boil water 🔥' : fld < FIELD_HP ? `🛡️ Force field ${fld}/${FIELD_HP} · <kbd>E</kbd> Feed the fire 2 kg wood (+30)` : `🔥 Campfire · 🛡️ Force field ${fld}/${FIELD_HP} keeps monsters out`;
@@ -789,12 +807,13 @@ function updateLocal(dt) {
   L.moving = ml > 0.1;
   const inWater = terrainHeight(L.x, L.z, G.seed) < -0.7 || isRiver(L.x, L.z, G.seed);
   L.sprint = keys.has('shift');
-  const speed = (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml) * (G.me?.tools.includes('shoes') ? 1.25 : 1);
+  const driving = !!G.me?.driving;
+  const speed = driving ? (inWater ? 5 : L.sprint ? 22 : 16) * Math.min(1, ml) : (inWater ? 3.6 : L.sprint ? 9 : 6) * Math.min(1, ml) * (G.me?.tools.includes('shoes') ? 1.25 : 1);
   if (L.moving) {
     mx /= ml; mz /= ml;
     const want = Math.atan2(mx, mz);
     let dr = want - L.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2;
-    L.ry += dr * Math.min(1, dt * 12);
+    L.ry += dr * Math.min(1, dt * (driving ? 5 : 12));
     const nx = L.x + mx * speed * dt, nz = L.z + mz * speed * dt;
     if (!blocked(nx, L.z)) L.x = nx;
     if (!blocked(L.x, nz)) L.z = nz;
@@ -802,7 +821,7 @@ function updateLocal(dt) {
   }
   // gravity + jumping
   const ground = world.standHeight(L.x, L.z, L.y);
-  if ((keys.has(' ')) && L.onGround && !focusOn) { L.vy = inWater ? 6 : 10.6; L.onGround = false; }
+  if ((keys.has(' ')) && L.onGround && !focusOn && !G.me?.driving) { L.vy = inWater ? 6 : 10.6; L.onGround = false; }
   L.vy -= 28 * dt;
   L.y += L.vy * dt;
   if (L.y <= ground) { L.y = ground; L.vy = 0; L.onGround = true; } else if (L.y - ground > 0.05) L.onGround = false;
@@ -811,7 +830,7 @@ function updateLocal(dt) {
   L.swing = Math.max(0, L.swing - dt * 3.2);
 }
 function blocked(x, z) {
-  if (world.collides(x, z, L.y)) return true;
+  if (world.collides(x, z, L.y, G.me?.driving ? 1.0 : 0.35)) return true;
   // tree trunks + boulders
   for (const n of world.nodes.values()) {
     if (!n.alive || Math.abs(n.x - x) > 2 || Math.abs(n.z - z) > 2) continue;
@@ -842,6 +861,8 @@ function frame() {
   meModel.rotation.set(G.meDown ? -Math.PI / 2 : 0, L.ry, 0);
   if (G.meDown) meModel.position.y += 0.4;
   meHeldItem = setHeld(meModel, G.me?.selected, meHeldItem);
+  rideCar(meModel, !!G.me?.driving);
+  if (G.me?.driving) meModel.position.y += 0.55;
   animateCharacter(meModel, dt, { moving: L.moving, speed: L.sprint ? 1.4 : 1, swing: L.swing, jump: !L.onGround, arms: G.me?.selected === 'fishing_rod' ? 'hold' : null });
   }
   // remote players
@@ -851,6 +872,8 @@ function frame() {
     let dr = p.tr - p.ry; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2; p.ry += dr * k;
     p.model.position.set(p.x, p.y + (p.down ? 0.4 : 0), p.z); p.model.rotation.set(p.down ? -Math.PI / 2 : 0, p.ry, 0);
     p.held = setHeld(p.model, p.sel, p.held);
+    rideCar(p.model, !!p.driving);
+    if (p.driving) p.model.position.y += 0.55;
     if (p.anim & 2) p.swingT = 1; p.swingT = Math.max(0, (p.swingT || 0) - dt * 3.2);
     animateCharacter(p.model, dt, { moving: !!(p.anim & 1), swing: p.swingT, jump: !!(p.anim & 4) });
   }
@@ -872,6 +895,7 @@ function frame() {
     const lying = n.state === 'stone';
     n.model.position.set(n.x, Math.max(terrainHeight(n.x, n.z, G.seed), -1) + (lying ? 0.3 : 0), n.z);
     n.model.rotation.set(lying ? -Math.PI / 2 : 0, n.ry, 0);
+    if (n.bar) { n.bar.set(n.hp / (n.maxHp || 20)); n.bar.quaternion.copy(camera.quaternion).premultiply(n.model.quaternion.clone().invert()); }
     if (n.state !== 'stone') {
       if (n.busy) n.swingT = (n.swingT || 0) <= 0 ? 1 : n.swingT - dt * 2.5; else n.swingT = 0;
       animateCharacter(n.model, dt, { moving: Math.hypot(n.x - ox, n.z - oz) > 0.005, swing: Math.max(0, n.swingT) });

@@ -1,5 +1,5 @@
 // HUD, menus, panels and the minimap.
-import { ITEMS, RECIPES, RECIPE_TABS, BUILDABLES, DISASTERS, GAME_DAYS, BOSS_DAY, ROLE_COST, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
+import { ITEMS, RECIPES, RECIPE_TABS, BUILDABLES, DISASTERS, GAME_DAYS, BOSS_DAY, ROLE_COST, UPGRADES, MAX_UPGRADE, upgradeCost, DISASTER_EVERY, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
 
 const $ = (s) => document.querySelector(s);
 let G = null;
@@ -254,6 +254,17 @@ export function refreshPanel() {
     $('#depAll').onclick = () => G.send('stash', { action: 'deposit' });
     $('#depMat').onclick = () => G.send('stash', { action: 'deposit', keepFood: true });
     body.querySelectorAll('button[data-w]').forEach(b => b.onclick = () => G.send('stash', { action: 'withdraw', item: b.dataset.w, amount: +b.dataset.n }));
+  } else if (G.panel === 'upgrades') {
+    head.textContent = '⬆️ Upgrades';
+    const lv = G.clock?.upgrades || {};
+    body.innerHTML = stashNote + '<div class="note">Each upgrade makes the WHOLE group better, including ones you build later.</div>' + Object.entries(UPGRADES).map(([k, u]) => {
+      const l = lv[k] || 1, max = l >= MAX_UPGRADE, cost = upgradeCost(k, l);
+      const stars = '⭐'.repeat(l) + '<span style="opacity:.25">' + '⭐'.repeat(MAX_UPGRADE - l) + '</span>';
+      return `<div class="recipe"><div class="ic">${u.icon}</div><div class="info"><div class="nm">${u.name} · Level ${l}</div><div>${stars}</div><div class="ds">${u.desc}</div>${max ? '' : costChips(cost)}</div>
+        <button data-up="${k}" ${max || !canAfford(cost) ? 'disabled' : ''}>${max ? 'MAX' : 'Upgrade'}</button></div>`;
+    }).join('');
+    if (!commit()) return;
+    body.querySelectorAll('button[data-up]').forEach(b => b.onclick = () => G.send('upgrade', { kind: b.dataset.up }));
   } else if (G.panel === 'help') {
     head.textContent = '❓ How to survive';
     body.innerHTML = '<button class="btn" id="replayIntro">🎬 Watch the intro movie again</button>' + helpHtml();
@@ -264,11 +275,13 @@ export function helpHtml() {
   const rc = (r) => costText(ROLE_COST[r]);
   return `<ul>
   <li><b>Goal:</b> you have <b>${GAME_DAYS} days</b> until the rescue boat comes. Survive them, then take the 🚤 speedboat to the water to win!</li>
-  <li><b>Disasters</b> hit on random days (❓ on the day tracker). The day before, you find out which one: 🌊 <b>Tsunami</b> (build tall walls on the side it comes from), 🌋 <b>Earthquake</b> (walls crack, stone and iron hold best), or 🌪️ <b>Tornado</b> (it tears across the island; hide under a roof or in a tent).</li>
-  <li><b>Monsters:</b> each night ONE kind comes: 🧟 zombies, 👺 gremlins, 🐉 dragons or 🤡 evil clowns. Every monster has 10 health and does 5 damage. You have 20 health.</li>
+  <li><b>A big disaster hits every ${DISASTER_EVERY} days</b> (❓ on the day tracker). The day before, you find out which one: 🌊 <b>Tsunami</b> (build tall walls on the side it comes from), 🌋 <b>Earthquake</b> (walls crack, stone and iron hold best), or 🌪️ <b>Tornado</b> (it tears across the island; hide under a roof or in a tent).</li>
+  <li><b>Monsters:</b> each night ONE kind comes: 🧟 zombies, 👺 gremlins, 🐉 dragons or 🤡 evil clowns. On day 1 they have 10 health and do 5 damage, but <b>every day they get stronger and bigger</b>! You have 20 health.</li>
+  <li>🚙 Build a <b>Monster Car</b> (Build menu), press E to hop in and <b>ram monsters</b>. Press E again to get out.</li>
+  <li>⬆️ Open <b>Upgrades</b> to make your workers faster and your soldiers, archers, turrets, lasers and bow turrets stronger.</li>
   <li>👹 On <b>night ${BOSS_DAY}</b> the huge <b>Nightmare King</b> comes. He stays until you beat him!</li>
   <li><b>Helpers:</b> wake up the 🗿 stone passengers or hire 🏝️ castaways (yellow dots on the map): 🪓 Worker or 🛡️ Soldier costs ${rc('worker')}, 🏹 Archer costs ${rc('archer')}. Helpers have 20 health.</li>
-  <li><b>Defenses:</b> build 🗼 <b>Turrets</b> (5 damage) and 🔆 <b>Lasers</b> (10 damage) from the Build menu. Each has 100 health. 🔥 Campfires make force fields monsters can't get through.</li>
+  <li><b>Defenses:</b> build 🗼 <b>Turrets</b> (5 damage), 🔆 <b>Lasers</b> (10 damage) and 🏹 <b>Bow Turrets</b> (fast arrows, long range) from the Build menu. Each has 100 health. 🔥 Campfires make force fields monsters can't get through.</li>
   <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Zoom with wheel, +/− or the ＋/－ buttons · Left click use/hit · E interact · R / T hire as soldier / archer · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
   <li>🪓 Chop trees for wood, pick 🍃 leafy bushes, ⛏️ mine stone, coal and iron (craft a pickaxe first). Carry 100 kg; drop extras at the 📦 Team Stash.</li>
   <li>🍗 Keep food and 💧 water up: berries, coconuts, fish, crabs, streams. ⛈️ Storms hurt anyone outside, so build ⛺ tents.</li>
@@ -286,7 +299,7 @@ export function hideOverlay() { $('#overlay').hidden = true; }
 
 // ---------- minimap ----------
 let mapBase = null;
-const MAP_R = 285;
+const MAP_R = 355;
 function toMap(x, z, W) { return [W / 2 + x / MAP_R * W / 2, W / 2 + z / MAP_R * W / 2]; }
 export function drawMinimap() {
   const cv = $('#minimap'), ctx = cv.getContext('2d'), W = cv.width;

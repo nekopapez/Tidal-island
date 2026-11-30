@@ -1,14 +1,33 @@
 // Shared game rules and world math, used by both the server and the browser.
 
 export const CELL = 2;               // size of one building block (world units)
-export const ISLAND_R = 230;         // average island radius
-export const ISLAND_LIMIT = 272;     // how far out players can swim
+export const ISLAND_R = 290;         // average island radius
+export const ISLAND_LIMIT = 340;     // how far out players can swim
 export const BEACH_T = 0.9;          // fraction of the radius where the beach starts
 export const GAME_NAME = '12 Days Left';
 export const GAME_DAYS = 12;        // survive 12 days and the rescue speedboat comes
 export const DAYS_PER_WAVE = GAME_DAYS; // (old name, kept for the day tracker)
 export const WAVES_TO_WIN = 99;     // (no longer used to win)
 export const PLAYER_HP = 20;        // people have 20 health
+export const DISASTER_EVERY = 7;    // a big disaster every 7 days (tsunami, tornado or earthquake)
+export const CAR_RAM_DAMAGE = 12;
+// Team upgrades (levels 1-5). Each level makes that whole group better.
+export const UPGRADES = {
+  worker: { name: 'Workers', icon: '🪓', desc: 'Walk and gather faster' },
+  soldier: { name: 'Soldiers', icon: '🛡️', desc: 'Hit harder, more health, faster' },
+  archer: { name: 'Archers', icon: '🏹', desc: 'Stronger, faster arrows' },
+  turret: { name: 'Turrets', icon: '🗼', desc: 'More damage, range and health' },
+  laser: { name: 'Lasers', icon: '🔆', desc: 'More damage, range and health' },
+  arrow_turret: { name: 'Bow Turrets', icon: '🏹', desc: 'More damage, range and health' },
+};
+export const MAX_UPGRADE = 5;
+export function upgradeCost(kind, level) { // cost to go from `level` to level+1
+  const iron = kind === 'laser' ? 3 * level : level - 1;
+  return { wood: 10 * level, stone: 5 * level, ...(iron ? { iron } : {}) };
+}
+export function upgradeBoost(level) { return 1 + 0.35 * ((level || 1) - 1); } // x1.0, x1.35, x1.7, x2.05, x2.4
+// monsters get stronger and bigger every day
+export function monsterDay(day) { return { hp: 1 + 0.2 * (day - 1), dmg: Math.floor((day - 1) / 4), size: 1 + 0.06 * (day - 1) }; }
 export const NPC_HP = 20;
 export const BOSS_DAY = 10;         // the Nightmare King comes on night 10
 export const NIGHT_MONSTERS = ['zombie', 'gremlin', 'dragon', 'clown']; // one kind each night
@@ -34,7 +53,7 @@ export const BACKPACK_SLOTS = 200;   // with a backpack
 export const FIELD_RADIUS = 8;       // campfire force field size
 export const FIELD_HP = 100;         // force field health; every monster hit takes 1
 export const STASH_RANGE = 30;       // crafting/building can use the team stash within this range
-export const MAX_PASSENGERS = 18;   // stone passengers around the crash
+export const MAX_PASSENGERS = 30;   // stone passengers around the crash
 export const CASTAWAYS = 20;         // friendly castaways all over the island
 export const RECRUIT_COST = { wood: 5, stone: 2 };
 export const TENT_RADIUS = 3.2;      // how close you must be to a tent to stay dry
@@ -141,6 +160,8 @@ export const BUILDABLES = {
   crate: { name: 'Stash Crate', icon: '📦', cost: { wood: 10 }, hp: 120 },
   turret: { name: 'Turret', icon: '🗼', cost: { wood: 10, stone: 6, iron: 2 }, hp: 100, defense: { damage: 5, range: 16, rate: 1.0 } },
   laser: { name: 'Laser', icon: '🔆', cost: { wood: 10, stone: 6, iron: 2 }, hp: 100, defense: { damage: 10, range: 16, rate: 1.0 } },
+  arrow_turret: { name: 'Bow Turret', icon: '🏹', cost: { wood: 12, stone: 3 }, hp: 100, defense: { damage: 4, range: 22, rate: 0.7 } },
+  car: { name: 'Monster Car', icon: '🚙', cost: { wood: 20, stone: 4, iron: 6 }, hp: 100, vehicle: true },
 };
 // When a block breaks it drops roughly half its materials back as scraps.
 export const SCRAP_RETURN = 0.5;
@@ -215,7 +236,7 @@ export const SEA_LEVEL = 0;
 // ---------- Rivers ----------
 // Streams run from the mountain down to the sea, with teeny creeks feeding into them.
 const riverCache = new Map();
-const RG = 2, RMIN = -300, RN = 300; // distance grid: 2-unit cells covering the island
+const RG = 2, RMIN = -370, RN = 370; // distance grid: 2-unit cells covering the island
 export function riverPaths(seed) { return riverData(seed).paths; }
 function riverData(seed) {
   let data = riverCache.get(seed);

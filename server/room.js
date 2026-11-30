@@ -2,7 +2,7 @@
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
   STASH_RANGE, CART_CARRY, BACKPACK_SLOTS, FIELD_RADIUS, FIELD_HP, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, TENT_RADIUS, TENT_BEDS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
-  MONSTERS, ISLAND_LIMIT, GAME_DAYS, PLAYER_HP, NPC_HP, BOSS_DAY, NIGHT_MONSTERS, DISASTERS, ROLE_COST, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
+  MONSTERS, ISLAND_LIMIT, GAME_DAYS, PLAYER_HP, NPC_HP, BOSS_DAY, NIGHT_MONSTERS, DISASTERS, ROLE_COST, DISASTER_EVERY, CAR_RAM_DAMAGE, UPGRADES, MAX_UPGRADE, upgradeCost, upgradeBoost, monsterDay, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
 const TICK = 0.1;
@@ -44,6 +44,7 @@ export class Room {
     if (opts.state) this.load(opts.state); else this.generate();
     if (!this.schedule) this.schedule = this.makeSchedule(1, GAME_DAYS);
     this.tsunamis ??= 0; this.disastersSurvived ??= 0; this.rescued ??= false;
+    this.upgrades ??= Object.fromEntries(Object.keys(UPGRADES).map(k => [k, 1]));
   }
 
   id(prefix) { return prefix + (this.nextId++).toString(36); }
@@ -61,14 +62,12 @@ export class Room {
   // A few random disaster days (never two days in a row); the last day always has one.
   makeSchedule(fromDay, toDay) {
     const types = Object.keys(DISASTERS), list = [];
-    let d = fromDay + 1 + Math.floor(this.rng() * 2);
-    while (d < toDay) { list.push(d); d += 2 + Math.floor(this.rng() * 2); }
-    if (list[list.length - 1] !== toDay) { if (list[list.length - 1] === toDay - 1) list.pop(); list.push(toDay); }
-    let last = null;
+    for (let d = Math.ceil(fromDay / DISASTER_EVERY) * DISASTER_EVERY || DISASTER_EVERY; d <= toDay; d += DISASTER_EVERY) if (d >= fromDay) list.push(d);
+    let last = this.lastDisasterType || null;
     return list.map(day => {
       let type = types[Math.floor(this.rng() * types.length)];
       if (type === last) type = types[(types.indexOf(type) + 1) % types.length];
-      last = type;
+      last = type; this.lastDisasterType = type;
       const dirs = [['NORTH', 0, 1], ['SOUTH', 0, -1], ['EAST', -1, 0], ['WEST', 1, 0]];
       const dd = dirs[Math.floor(this.rng() * 4)];
       return { day, type, dir: { name: dd[0], vx: dd[1], vz: dd[2] }, done: false };
@@ -91,11 +90,11 @@ export class Room {
 
     // Caves (domes of unbreakable rock with ores inside)
     this.caves = [];
-    for (let c = 0; c < 4; c++) {
+    for (let c = 0; c < 5; c++) {
       let x, z, tries = 0;
       do {
         const a = crashAngle + Math.PI * (0.55 + c * 0.45) + (rng() - 0.5) * 0.4;
-        const r = 60 + rng() * 95;
+        const r = 70 + rng() * 130;
         x = Math.cos(a) * r; z = Math.sin(a) * r; tries++;
       } while (tries < 120 && (this.caves.some(cv => dist2(cv.x, cv.z, x, z) < 65 * 65) || riverAt(x, z, this.seed).d < 16));
       const entrance = Math.atan2(-z, -x) + (rng() - 0.5); // roughly faces island center
@@ -125,18 +124,18 @@ export class Room {
       const id = this.id('n');
       this.nodes.set(id, { id, type, x: p.x, z: p.z, hp: NODE_TYPES[type].hp, alive: true, respawnAt: 0 });
     };
-    for (let i = 0; i < 560; i++) addNode('small_tree', randomLand(false));
-    for (let i = 0; i < 330; i++) addNode('big_tree', randomLand(false));
-    for (let i = 0; i < 150; i++) addNode('palm', randomLand(true));
-    for (let i = 0; i < 240; i++) addNode('bush', randomLand(false));
-    for (let i = 0; i < 380; i++) addNode('leaf_bush', randomLand(false));
+    for (let i = 0; i < 760; i++) addNode('small_tree', randomLand(false));
+    for (let i = 0; i < 450; i++) addNode('big_tree', randomLand(false));
+    for (let i = 0; i < 190; i++) addNode('palm', randomLand(true));
+    for (let i = 0; i < 330; i++) addNode('bush', randomLand(false));
+    for (let i = 0; i < 520; i++) addNode('leaf_bush', randomLand(false));
     // pine forest up on the mountain and hills
-    for (let i = 0, t = 0; i < 170 && t < 4000; t++) {
+    for (let i = 0, t = 0; i < 230 && t < 5000; t++) {
       const q = randomLand(false);
       if (q && this.ground(q.x, q.z) > 5.5) { addNode('pine', q); i++; }
     }
-    for (let i = 0; i < 150; i++) addNode('rock', randomLand(rng() < 0.4));
-    for (let i = 0; i < 130; i++) addNode('boulder', randomLand(false));
+    for (let i = 0; i < 200; i++) addNode('rock', randomLand(rng() < 0.4));
+    for (let i = 0; i < 180; i++) addNode('boulder', randomLand(false));
     // a few starter resources close to camp
     for (let i = 0; i < 14; i++) {
       const a = rng() * Math.PI * 2, r = 18 + rng() * 14;
@@ -153,8 +152,8 @@ export class Room {
 
     // Stone passengers around the crash site
     for (let k = 0; k < MAX_PASSENGERS; k++) {
-      const a = crashAngle + Math.PI + (rng() - 0.5) * 2.6;
-      const r = 6 + rng() * 12;
+      const a = crashAngle + Math.PI + (rng() - 0.5) * 2.8;
+      const r = 6 + rng() * 22;
       let x = this.crash.x + Math.cos(a) * r, z = this.crash.z + Math.sin(a) * r;
       if (this.ground(x, z) < 0.2) { x = this.base.x + (rng() - 0.5) * 16; z = this.base.z + (rng() - 0.5) * 16; }
       this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: NPC_HP, owner: null });
@@ -168,7 +167,7 @@ export class Room {
       if (!p) continue;
       this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: NPC_HP, owner: null });
     }
-    for (let k = 0; k < 26; k++) this.spawnChest(false);
+    for (let k = 0; k < 34; k++) this.spawnChest(false);
     this.randomLand = randomLand;
   }
 
@@ -226,14 +225,14 @@ export class Room {
       nodes: [...this.nodes.values()], blocks: [...this.blocks.values()], placed: [...this.placed.values()],
       chests: [...this.chests.values()], passengers: this.passengers, stash: this.stash,
       saved: { ...this.saved, ...Object.fromEntries([...this.players.values()].map(p => [p.key, this.savePlayer(p)])) },
-      escaped: this.escaped, nextStormAt: this.nextStormAt, schedule: this.schedule, tsunamis: this.tsunamis, disastersSurvived: this.disastersSurvived, rescued: this.rescued, nightType: this.nightType, bossSpawned: this.bossSpawned,
+      escaped: this.escaped, nextStormAt: this.nextStormAt, schedule: this.schedule, upgrades: this.upgrades, tsunamis: this.tsunamis, disastersSurvived: this.disastersSurvived, rescued: this.rescued, nightType: this.nightType, bossSpawned: this.bossSpawned,
     };
   }
   load(s) {
     Object.assign(this, {
       seed: s.seed, speed: s.speed, daySeconds: s.daySeconds, time: s.time, wavesSurvived: s.wavesSurvived,
       wavesFaced: s.wavesFaced, nextId: s.nextId, crash: s.crash, base: s.base, spawn: s.spawn, caves: s.caves,
-      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [], nextStormAt: s.nextStormAt, schedule: s.schedule, tsunamis: s.tsunamis, disastersSurvived: s.disastersSurvived, rescued: s.rescued, nightType: s.nightType, bossSpawned: s.bossSpawned,
+      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [], nextStormAt: s.nextStormAt, schedule: s.schedule, upgrades: s.upgrades, tsunamis: s.tsunamis, disastersSurvived: s.disastersSurvived, rescued: s.rescued, nightType: s.nightType, bossSpawned: s.bossSpawned,
     });
     this.rng = mulberry32((this.seed ^ 0x5eed) + this.nextId);
     for (const n of s.nodes) this.nodes.set(n.id, n);
@@ -268,6 +267,7 @@ export class Room {
   removePlayer(id) {
     const p = this.players.get(id);
     if (!p) return;
+    if (p.driving) this.parkCar(p);
     this.saved[p.key] = this.savePlayer(p);
     this.players.delete(id);
     this.broadcast('player_leave', { id });
@@ -281,7 +281,7 @@ export class Room {
     return { inv: p.inv, tools: p.tools, selected: p.selected, hp: p.hp, maxHp: PLAYER_HP, food: p.food, water: p.water,
       carry: this.carried(p), carryMax: this.carryMax(p), pouch: this.pouchCount(p), pouchMax: this.pouchMax(p),
       cooking: p.cooking ? { item: p.cooking.item, left: p.cooking.until - this.time, total: p.cooking.total } : null,
-      fishing: p.fishing ? p.fishing.state : null, survived: p.survived, escaped: p.escaped, down: p.down, exposed: !!p.exposed };
+      fishing: p.fishing ? p.fishing.state : null, survived: p.survived, escaped: p.escaped, down: p.down, exposed: !!p.exposed, driving: p.driving || null };
   }
   sync(p) { this.sendTo(p.id, 'me', this.privateState(p)); }
 
@@ -378,6 +378,20 @@ export class Room {
       case 'demolish': return this.onDemolish(p, d);
       case 'interact': return this.onInteract(p, d);
       case 'stash': return this.onStash(p, d);
+      case 'upgrade': {
+        const k = d.kind;
+        if (!UPGRADES[k]) return;
+        const lvl = this.upgrades[k] || 1;
+        if (lvl >= MAX_UPGRADE) return this.msg(`${UPGRADES[k].name} are already max level!`, 'info', p.id);
+        const cost = upgradeCost(k, lvl);
+        if (!this.pay(p, cost)) return this.msg(`Upgrading ${UPGRADES[k].name} needs ${costText(cost)} (your bag + stash).`, 'warn', p.id);
+        this.upgrades[k] = lvl + 1;
+        // stronger defenses also get more health
+        for (const pl of this.placed.values()) if (pl.type === k) { pl.hp += 25; this.broadcast('placed', pl); }
+        this.msg(`⬆️ ${p.name} upgraded ${UPGRADES[k].icon} ${UPGRADES[k].name} to level ${lvl + 1}!`, 'good');
+        this.sync(p);
+        return;
+      }
       case 'chat': {
         const text = String(d.text || '').replace(/[<>]/g, '').slice(0, 80).trim();
         if (text) this.broadcast('chat', { id: p.id, name: p.name, text });
@@ -411,13 +425,40 @@ export class Room {
 
   onMove(p, d) {
     if (p.down) return;
+    const px = p.x, pz = p.z, pt = p.moveT ?? this.time;
     const x = Number(d.x), y = Number(d.y), z = Number(d.z);
     if (![x, y, z].every(Number.isFinite)) return;
     const lim = ISLAND_LIMIT;
     const r = Math.hypot(x, z);
     const k = r > lim ? lim / r : 1;
     p.x = x * k; p.z = z * k; p.y = clamp(y, -10, 60); p.ry = Number(d.ry) || 0; p.anim = d.anim | 0;
+    if (p.driving) this.driveCar(p, px, pz, Math.max(0.05, this.time - pt));
+    p.moveT = this.time;
     if (p.cooking && !this.nearPlaced(p, 'campfire', 5)) { p.cooking = null; this.msg('You walked away from the fire.', 'warn', p.id); this.sync(p); }
+  }
+
+  // Ram monsters with your car!
+  driveCar(p, px, pz, dt) {
+    const car = this.placed.get(p.driving);
+    if (!car) { p.driving = null; return; }
+    car.x = p.x; car.z = p.z; car.y = p.y; car.ry = p.ry;
+    const speed = Math.hypot(p.x - px, p.z - pz) / dt;
+    if (speed < 5) return;
+    const vx = (p.x - px) / (speed * dt), vz = (p.z - pz) / (speed * dt);
+    for (const m of [...this.monsters.values()]) {
+      if (MONSTERS[m.type].flying || MONSTERS[m.type].water) continue;
+      if (dist2(m.x, m.z, p.x, p.z) > 3.2 * 3.2 || (m.ramT || 0) > this.time) continue;
+      m.ramT = this.time + 0.6;
+      m.x += vx * 4; m.z += vz * 4; // knocked flying
+      this.damageMonster(m, CAR_RAM_DAMAGE, p);
+    }
+  }
+  parkCar(p) {
+    const car = this.placed.get(p.driving);
+    p.driving = null;
+    if (!car) return;
+    car.driver = null; car.x = p.x; car.z = p.z; car.y = this.surfaceY(p.x, p.z); car.ry = p.ry;
+    this.broadcast('placed', car);
   }
 
   weaponDamage(p) {
@@ -561,7 +602,7 @@ export class Room {
       this.refund(BUILDABLES[b.type].cost, b.hp / BUILDABLES[b.type].hp);
     } else if (d.id) {
       const pl = this.placed.get(d.id);
-      if (!pl || dist2(p.x, p.z, pl.x, pl.z) > 10 * 10) return;
+      if (!pl || pl.driver || dist2(p.x, p.z, pl.x, pl.z) > 10 * 10) return;
       this.placed.delete(d.id);
       this.broadcast('placed', { id: d.id, removed: true });
       this.refund(BUILDABLES[pl.type].cost, 1);
@@ -594,6 +635,16 @@ export class Room {
 
   onInteract(p, d) {
     switch (d.kind) {
+      case 'drive': {
+        const car = this.placed.get(d.id);
+        if (!car || car.type !== 'car' || car.driver || dist2(p.x, p.z, car.x, car.z) > 6 * 6) return;
+        if (p.driving) this.parkCar(p);
+        car.driver = p.id; p.driving = car.id;
+        this.broadcast('placed', car);
+        this.sync(p);
+        return;
+      }
+      case 'park': { if (p.driving) { this.parkCar(p); this.sync(p); } return; }
       case 'drink': {
         if (!this.nearRiver(p)) return this.msg('Find a stream to drink from.', 'warn', p.id);
         if (this.time - (p.lastDrink || -9) < 0.8) return;
@@ -798,6 +849,7 @@ export class Room {
       time: this.time, day: this.day, frac: this.dayFrac, daySeconds: this.daySeconds, nextWave: this.nextWaveTime,
       gameDays: GAME_DAYS, daysLeft: Math.max(0, GAME_DAYS - this.day + 1), rescued: this.rescued, night: this.nightType || null,
       // upcoming disasters: the type is only shown the day before
+      upgrades: this.upgrades,
       sched: this.schedule.map(d => ({ day: d.day, done: d.done, type: d.done || d.day - this.day <= 1 ? d.type : null })),
       quake: this.quake ? { left: Math.round(this.quake.end - this.time) } : null,
       tornado: this.tornado ? { x: +this.tornado.x.toFixed(1), z: +this.tornado.z.toFixed(1) } : null,
@@ -812,9 +864,9 @@ export class Room {
   snapshot() {
     this.broadcast('snap', {
       c: this.clock(),
-      p: [...this.players.values()].map(p => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.anim, Math.round(p.hp), p.selected, p.down ? 1 : 0, p.cooking ? 1 : 0, p.fishing ? 1 : 0]),
-      m: [...this.monsters.values()].map(m => [m.id, m.type, +m.x.toFixed(2), +m.y.toFixed(2), +m.z.toFixed(2), +m.ry.toFixed(2), Math.round(m.hp), m.maxHp, m.attackAt > this.time - 0.4 ? 1 : 0, m.boss ? 1 : 0]),
-      n: this.passengers.filter(n => n.state !== 'stone' || n.moved).map(n => [n.id, +n.x.toFixed(2), +n.z.toFixed(2), +n.ry.toFixed(2), n.state, n.role, Math.round(n.hp), n.carry ? 1 : 0, n.busy ? 1 : 0]),
+      p: [...this.players.values()].map(p => [p.id, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.anim, Math.round(p.hp), p.selected, p.down ? 1 : 0, p.cooking ? 1 : 0, p.fishing ? 1 : 0, p.driving ? 1 : 0]),
+      m: [...this.monsters.values()].map(m => [m.id, m.type, +m.x.toFixed(2), +m.y.toFixed(2), +m.z.toFixed(2), +m.ry.toFixed(2), Math.round(m.hp), m.maxHp, m.attackAt > this.time - 0.4 ? 1 : 0, m.boss ? 1 : 0, m.size || 1]),
+      n: this.passengers.filter(n => n.state !== 'stone' || n.moved).map(n => [n.id, +n.x.toFixed(2), +n.z.toFixed(2), +n.ry.toFixed(2), n.state, n.role, Math.round(n.hp), n.carry ? 1 : 0, n.busy ? 1 : 0, this.npcMaxHp(n)]),
     });
   }
 
@@ -830,7 +882,7 @@ export class Room {
     }
     if (!this.rescued) this.msg(`☀️ Day ${this.day} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left until the rescue boat!`, 'info');
     // after the rescue the island keeps going: more disasters every few days
-    if (this.day > GAME_DAYS && !this.nextDisaster()) this.schedule.push(...this.makeSchedule(this.day, this.day + 4));
+    if (!this.nextDisaster()) this.schedule.push(...this.makeSchedule(this.day + 1, this.day + DISASTER_EVERY));
   }
   onNightfall() {
     if (this.day === BOSS_DAY && !this.bossSpawned) {
@@ -934,6 +986,7 @@ export class Room {
     if (p.hp <= 0) this.knockOut(p, src);
   }
   knockOut(p, why) {
+    if (p.driving) this.parkCar(p);
     p.hp = 0; p.down = true; p.respawnAt = this.time + 5; p.cooking = null; p.fishing = null;
     for (const k of ['wood', 'stone', 'iron']) if (p.inv[k]) { this.dropPickup(k, p.inv[k], p.x, p.z, 2); delete p.inv[k]; }
     const reason = why === 'tornado' ? 'got caught in the tornado' : why === 'quake' ? 'was hit by falling rocks' : why === 'lightning' ? 'was struck by lightning' : why === 'storm' ? 'got too cold in the storm' : why === 'wave' ? 'was swept away by the wave' : why === 'hunger' ? 'fainted from hunger' : why ? `was knocked out by a ${MONSTERS[why]?.name || why}` : 'fainted';
@@ -1005,10 +1058,11 @@ export class Room {
     }
     if (!p) return;
     const def = MONSTERS[type];
-    const maxHp = def.hp;
     boss = !!def.boss;
+    const grow = boss ? { hp: 1, dmg: 0, size: 1 } : monsterDay(this.day);
+    const maxHp = Math.round(def.hp * grow.hp);
     const id = this.id('m');
-    const m = { id, type, x: p.x, z: p.z, y: 0, ry: 0, hp: maxHp, maxHp, boss, target: null, retarget: 0, attackAt: -9, wander: null, hitAt: -9, night: this.isNight };
+    const m = { id, type, x: p.x, z: p.z, y: 0, ry: 0, hp: maxHp, maxHp, boss, dmg: def.damage + grow.dmg, size: +grow.size.toFixed(2), target: null, retarget: 0, attackAt: -9, wander: null, hitAt: -9, night: this.isNight };
     m.y = type === 'serpent' ? 0 : this.ground(m.x, m.z) + (def.flying ? 7 : 0);
     this.monsters.set(id, m);
     if (type === 'dragon') this.msg('🐉 A dragon is circling the island!', 'danger');
@@ -1179,9 +1233,9 @@ export class Room {
         if (this.time - m.attackAt > (m.boss ? 1.6 : 1.2)) {
           m.attackAt = this.time;
           if (tgt.block) this.damageBlock(tgt.block, def.blockDamage, 'monster');
-          else if (tgt.placedId) this.damagePlaced(this.placed.get(tgt.placedId), def.damage, 'monster');
-          else if (m.target.kind === 'player') this.hurtPlayer(tgt, def.damage, m.type);
-          else this.hurtNpc(tgt, def.damage);
+          else if (tgt.placedId) this.damagePlaced(this.placed.get(tgt.placedId), m.dmg ?? def.damage, 'monster');
+          else if (m.target.kind === 'player') this.hurtPlayer(tgt, (m.dmg ?? def.damage) * (tgt.driving ? 0.5 : 1), m.type);
+          else this.hurtNpc(tgt, m.dmg ?? def.damage);
         }
       } else if (d > 0.3) {
         const step = Math.min(d, speed * dt);
@@ -1283,7 +1337,7 @@ export class Room {
       }
       if (!sheltering) n.bed = null;
       if (sheltering && this.covered(n.x, n.z, this.ground(n.x, n.z))) { n.moved = true; continue; }
-      if (n.hp < NPC_HP && !this.storm) n.hp = Math.min(NPC_HP, n.hp + dt * 0.15);
+      if (n.hp < this.npcMaxHp(n) && !this.storm) n.hp = Math.min(this.npcMaxHp(n), n.hp + dt * 0.15);
       if (n.role === 'worker') this.workerAI(n, dt);
       else if (n.role === 'archer') this.archerAI(n, dt);
       else this.soldierAI(n, dt);
@@ -1319,9 +1373,10 @@ export class Room {
       const node = this.nodes.get(t.node);
       if (!node || !node.alive) { n.task = null; return; }
       const dx = node.x - n.x, dz = node.z - n.z;
-      if (dx * dx + dz * dz > 2.3 * 2.3) { this.walk(n, node.x - Math.sign(dx) * 1.2, node.z - Math.sign(dz) * 1.2, 3.2, dt); return; }
+      const wb = upgradeBoost(this.upgrades.worker);
+      if (dx * dx + dz * dz > 2.3 * 2.3) { this.walk(n, node.x - Math.sign(dx) * 1.2, node.z - Math.sign(dz) * 1.2, 3.2 * wb, dt); return; }
       n.busy = true; n.ry = Math.atan2(dx, dz);
-      t.timer += dt;
+      t.timer += dt * wb;
       if (t.timer > 4) {
         const def = NODE_TYPES[node.type];
         node.alive = false; node.respawnAt = this.time + def.respawn * (this.daySeconds / 300 * 0.5 + 0.5);
@@ -1334,7 +1389,7 @@ export class Room {
     if (t.kind === 'deliver') {
       let best = this.base, bd = Infinity;
       for (const s of this.stashSpots()) { const d = dist2(s.x, s.z, n.x, n.z); if (d < bd) { bd = d; best = s; } }
-      if (this.walk(n, best.x + 1.5, best.z + 1.5, 3.2, dt)) { this.depositNpc(n); n.task = null; }
+      if (this.walk(n, best.x + 1.5, best.z + 1.5, 3.2 * upgradeBoost(this.upgrades.worker), dt)) { this.depositNpc(n); n.task = null; }
     }
   }
   soldierAI(n, dt) {
@@ -1347,11 +1402,12 @@ export class Room {
     }
     if (foe) {
       const d = Math.hypot(foe.x - n.x, foe.z - n.z);
-      if (d > 2.2) this.walk(n, foe.x, foe.z, 4.6, dt);
+      const sb = upgradeBoost(this.upgrades.soldier);
+      if (d > 2.2) this.walk(n, foe.x, foe.z, 4.6 * (1 + (sb - 1) * 0.3), dt);
       else {
         n.busy = true; n.ry = Math.atan2(foe.x - n.x, foe.z - n.z);
         n.atk = (n.atk || 0) - dt;
-        if (n.atk <= 0) { n.atk = 0.9; this.damageMonster(foe, 10, null); }
+        if (n.atk <= 0) { n.atk = 0.9 / (1 + (sb - 1) * 0.3); this.damageMonster(foe, 10 * sb, null); }
       }
       return;
     }
@@ -1362,18 +1418,20 @@ export class Room {
     if (this.ground(px, pz) > 0) this.walk(n, px, pz, 2.2, dt);
   }
 
+  npcMaxHp(n) { return NPC_HP + (n.role === 'soldier' ? 5 * ((this.upgrades?.soldier || 1) - 1) : 0); }
   // archers stay back near the shelter and shoot arrows
   archerAI(n, dt) {
     const home = this._center || this.base;
-    let foe = null, fd = 20 * 20;
+    const ab = upgradeBoost(this.upgrades.archer), range = 20 + 2 * (this.upgrades.archer - 1);
+    let foe = null, fd = range * range;
     for (const m of this.monsters.values()) { const d = dist2(m.x, m.z, n.x, n.z); if (d < fd) { fd = d; foe = m; } }
     if (foe) {
       n.busy = true; n.ry = Math.atan2(foe.x - n.x, foe.z - n.z);
       n.atk = (n.atk || 0) - dt;
       if (n.atk <= 0) {
-        n.atk = 1.2;
+        n.atk = 1.2 / (1 + (ab - 1) * 0.4);
         this.broadcast('shot', { kind: 'arrow', x: n.x, y: this.ground(n.x, n.z) + 1.6, z: n.z, tx: foe.x, ty: foe.y + 1.2, tz: foe.z });
-        this.damageMonster(foe, 5, null);
+        this.damageMonster(foe, 5 * ab, null);
       }
       return;
     }
@@ -1569,12 +1627,13 @@ export class Room {
       if (!def) continue;
       pl.cd = (pl.cd || 0) - dt;
       if (pl.cd > 0) continue;
-      let best = null, bd = def.range * def.range;
+      const lvl = this.upgrades[pl.type] || 1, boost = upgradeBoost(lvl), range = def.range + 2 * (lvl - 1);
+      let best = null, bd = range * range;
       for (const m of this.monsters.values()) { const d = dist2(m.x, m.z, pl.x, pl.z); if (d < bd) { bd = d; best = m; } }
       if (!best) continue;
-      pl.cd = def.rate;
-      this.broadcast('shot', { kind: pl.type, x: pl.x, y: pl.y + 2.6, z: pl.z, tx: best.x, ty: best.y + 1.2, tz: best.z });
-      this.damageMonster(best, def.damage, null);
+      pl.cd = def.rate / (1 + (lvl - 1) * 0.15);
+      this.broadcast('shot', { kind: pl.type === 'arrow_turret' ? 'arrow' : pl.type, x: pl.x, y: pl.y + 2.6, z: pl.z, tx: best.x, ty: best.y + 1.2, tz: best.z });
+      this.damageMonster(best, def.damage * boost, null);
     }
   }
 
@@ -1582,7 +1641,7 @@ export class Room {
   startWave() {
     this.tsunamis = (this.tsunamis || 0) + 1;
     const n = this.tsunamis;
-    const st = { height: Math.min(4, 1 + Math.ceil(n / 1.5)), force: 150 + 130 * (n - 1) }; // bigger every time
+    const st = { height: Math.min(6, 2 + n), force: 220 + 160 * (n - 1) }; // huge, and bigger every time
     const dir = this.waveDir || { name: 'NORTH', vx: 0, vz: 1 };
     const span = ISLAND_LIMIT + 20;
     this.wave = {
