@@ -623,6 +623,34 @@ export class World {
     return false;
   }
 
+  // ---------- tornado ----------
+  updateTornado(tw, dt, t) {
+    if (!this.twister) {
+      const g = new THREE.Group();
+      const m1 = new THREE.MeshLambertMaterial({ color: '#8a8478', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+      const m2 = new THREE.MeshLambertMaterial({ color: '#6f6a60', transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+      this.twParts = [];
+      for (let k = 0; k < 9; k++) {
+        const y = k * 4.2, r0 = 1.2 + k * 1.15, r1 = 1.6 + (k + 1) * 1.15;
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 4.4, 14, 1, true), k % 2 ? m1 : m2);
+        c.position.y = y + 2.2; g.add(c); this.twParts.push(c);
+      }
+      g.visible = false; this.scene.add(g); this.twister = g; this.twPos = null;
+    }
+    const g = this.twister;
+    if (!tw) { g.visible = false; this.twPos = null; return; }
+    if (!this.twPos) this.twPos = new THREE.Vector3(tw.x, 0, tw.z);
+    this.twPos.x += (tw.x - this.twPos.x) * Math.min(1, dt * 3); this.twPos.z += (tw.z - this.twPos.z) * Math.min(1, dt * 3);
+    g.visible = true;
+    g.position.set(this.twPos.x, Math.max(this.h(this.twPos.x, this.twPos.z), 0) - 0.5, this.twPos.z);
+    this.twParts.forEach((c, k) => { c.rotation.y = t * (4 - k * 0.25); c.position.x = Math.sin(t * 1.3 + k * 0.6) * k * 0.25; });
+    // dirt, leaves and sticks spinning around the bottom
+    for (let k = 0; k < 4; k++) {
+      const a = Math.random() * 6.28, r = 2 + Math.random() * 6;
+      this.particles.burst(g.position.x + Math.cos(a) * r, g.position.y + Math.random() * 10, g.position.z + Math.sin(a) * r, ['#6b4a2a', '#4f8f3a', '#8d8d88'][k % 3], 1, 6, 1.2, 1.6);
+    }
+  }
+
   // ---------- fireflies at night ----------
   updateFireflies(dt, t, focus) {
     if (!this.flies) {

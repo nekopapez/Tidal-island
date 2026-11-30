@@ -1,7 +1,7 @@
 {
-  "name": "tidal-island",
+  "name": "twelve-days-left",
   "version": "1.0.0",
-  "description": "Tidal Island - multiplayer island survival game",
+  "description": "12 Days Left - multiplayer island survival game",
   "main": "server/index.js",
   "scripts": {
     "test": "node --test test/*.test.js",

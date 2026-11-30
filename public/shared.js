@@ -4,8 +4,26 @@ export const CELL = 2;               // size of one building block (world units)
 export const ISLAND_R = 230;         // average island radius
 export const ISLAND_LIMIT = 272;     // how far out players can swim
 export const BEACH_T = 0.9;          // fraction of the radius where the beach starts
-export const DAYS_PER_WAVE = 7;   // like the Roblox "7 days" survival games
-export const WAVES_TO_WIN = 5;
+export const GAME_NAME = '12 Days Left';
+export const GAME_DAYS = 12;        // survive 12 days and the rescue speedboat comes
+export const DAYS_PER_WAVE = GAME_DAYS; // (old name, kept for the day tracker)
+export const WAVES_TO_WIN = 99;     // (no longer used to win)
+export const PLAYER_HP = 20;        // people have 20 health
+export const NPC_HP = 20;
+export const BOSS_DAY = 10;         // the Nightmare King comes on night 10
+export const NIGHT_MONSTERS = ['zombie', 'gremlin', 'dragon', 'clown']; // one kind each night
+// Disasters: a few random days each game (warned the day before)
+export const DISASTERS = {
+  tsunami: { name: 'TSUNAMI', icon: '🌊', tip: 'Build tall, strong walls on the side it comes from and stand behind them!' },
+  earthquake: { name: 'EARTHQUAKE', icon: '🌋', tip: 'Walls crack and shake! Stone and iron walls hold up best. Keep a Repair Hammer handy.' },
+  tornado: { name: 'TORNADO', icon: '🌪️', tip: 'A twister tears across the island! Hide under a roof or in a tent and stay away from its path.' },
+};
+// What it costs to wake up a stone passenger or hire a castaway, by job
+export const ROLE_COST = {
+  worker: { wood: 5, stone: 2 },
+  soldier: { wood: 5, stone: 2 },
+  archer: { coconut: 2, stone: 1, wood: 5 },
+};
 export const NIGHT_START = 0.68;     // fraction of the day when night begins
 export const BASE_CARRY = 100;       // kg you can carry by hand
 export const WAGON_CARRY = 250;      // kg with a wagon
@@ -17,8 +35,8 @@ export const FIELD_RADIUS = 8;       // campfire force field size
 export const FIELD_HP = 100;         // force field health; every monster hit takes 1
 export const STASH_RANGE = 30;       // crafting/building can use the team stash within this range
 export const MAX_PASSENGERS = 18;   // stone passengers around the crash
-export const CASTAWAYS = 8;          // friendly castaways living in the jungle
-export const RECRUIT_COST = { berries: 4, coconut: 1 };
+export const CASTAWAYS = 20;         // friendly castaways all over the island
+export const RECRUIT_COST = { wood: 5, stone: 2 };
 export const TENT_RADIUS = 3.2;      // how close you must be to a tent to stay dry
 export const TENT_BEDS = 6;          // helpers that fit in one tent
 
@@ -47,15 +65,15 @@ export const ITEMS = {
   salmon: { name: 'Salmon', kind: 'small', icon: '🐠', food: 6, cooksTo: 'cooked_salmon', cookTime: 6 },
   cooked_salmon: { name: 'Grilled Salmon', kind: 'small', icon: '🍣', food: 32 },
   golden_tuna: { name: 'Golden Tuna', kind: 'small', icon: '🐡', food: 8, cooksTo: 'cooked_tuna', cookTime: 8 },
-  cooked_tuna: { name: 'Golden Tuna Steak', kind: 'small', icon: '🥩', food: 60, heal: 30 },
+  cooked_tuna: { name: 'Golden Tuna Steak', kind: 'small', icon: '🥩', food: 60, heal: 6 },
   bottle_empty: { name: 'Empty Bottle', kind: 'small', icon: '🫙' },
   bottle_salt: { name: 'Salt Water', kind: 'small', icon: '🌊', cooksTo: 'bottle_fresh', cookTime: 10 },
   bottle_fresh: { name: 'Fresh Water', kind: 'small', icon: '💧', water: 45 },
-  bandage: { name: 'Leaf Bandage', kind: 'small', icon: '🩹', heal: 35 },
+  bandage: { name: 'Leaf Bandage', kind: 'small', icon: '🩹', heal: 7 },
   fruit_salad: { name: 'Fruit Salad', kind: 'small', icon: '🥗', food: 45, water: 10 },
-  herbal_medicine: { name: 'Herbal Medicine', kind: 'small', icon: '🧪', heal: 60 },
+  herbal_medicine: { name: 'Herbal Medicine', kind: 'small', icon: '🧪', heal: 12 },
   fish_stew: { name: 'Fish Stew', kind: 'small', icon: '🍲', food: 70, water: 20 },
-  energy_bar: { name: 'Jungle Energy Bar', kind: 'small', icon: '🍫', food: 30, heal: 10 },
+  energy_bar: { name: 'Jungle Energy Bar', kind: 'small', icon: '🍫', food: 30, heal: 3 },
   axe: { name: 'Axe', kind: 'tool', icon: '🪓', damage: 9, chop: 1 },
   stone_axe: { name: 'Stone Axe', kind: 'tool', icon: '🪓', damage: 12, chop: 1.8 },
   iron_axe: { name: 'Iron Axe', kind: 'tool', icon: '🪓', damage: 18, chop: 3 },
@@ -121,11 +139,13 @@ export const BUILDABLES = {
   tent: { name: 'Tent', icon: '⛺', cost: { leaves: 10, wood: 6 }, hp: 80, shelter: true },
   thatch_roof: { name: 'Roof', icon: '🛖', cost: { leaves: 6, wood: 2 }, hp: 60, block: true, roof: true },
   crate: { name: 'Stash Crate', icon: '📦', cost: { wood: 10 }, hp: 120 },
+  turret: { name: 'Turret', icon: '🗼', cost: { wood: 10, stone: 6, iron: 2 }, hp: 100, defense: { damage: 5, range: 16, rate: 1.0 } },
+  laser: { name: 'Laser', icon: '🔆', cost: { wood: 10, stone: 6, iron: 2 }, hp: 100, defense: { damage: 10, range: 16, rate: 1.0 } },
 };
 // When a block breaks it drops roughly half its materials back as scraps.
 export const SCRAP_RETURN = 0.5;
 
-export const REVIVE_COST = { wood: 20, leaves: 8, rocks: 3, coconut: 1 };
+export const REVIVE_COST = { wood: 5, stone: 2 }; // worker/soldier (see ROLE_COST for archers)
 
 // ---------- Resource nodes ----------
 export const NODE_TYPES = {
@@ -143,11 +163,14 @@ export const NODE_TYPES = {
 
 // ---------- Monsters ----------
 export const MONSTERS = {
-  zombie: { name: 'Zombie', hp: 45, speed: 2.6, damage: 8, blockDamage: 10, range: 1.8, drops: { berries: 2 } },
-  gremlin: { name: 'Gremlin', hp: 22, speed: 5.0, damage: 4, blockDamage: 22, range: 1.5, drops: { coal: 1 }, wrecker: true },
-  dragon: { name: 'Dragon', hp: 160, speed: 6.0, damage: 14, blockDamage: 30, range: 3.5, drops: { iron: 6 }, flying: true },
-  crab: { name: 'Rock Crab', hp: 26, speed: 3.0, damage: 4, blockDamage: 5, range: 1.6, drops: { raw_crab: 1 } },
-  serpent: { name: 'Sea Serpent', hp: 130, speed: 4.0, damage: 12, blockDamage: 0, range: 6, drops: { salmon: 2 }, water: true },
+  // every monster has 10 health and does 5 damage (except the boss!)
+  zombie: { name: 'Zombie', icon: '🧟', hp: 10, speed: 2.6, damage: 5, blockDamage: 5, range: 1.8, drops: { berries: 2 } },
+  gremlin: { name: 'Gremlin', icon: '👺', hp: 10, speed: 5.0, damage: 5, blockDamage: 5, range: 1.5, drops: { coal: 1 }, wrecker: true },
+  dragon: { name: 'Dragon', icon: '🐉', hp: 10, speed: 6.0, damage: 5, blockDamage: 5, range: 3.5, drops: { iron: 6 }, flying: true },
+  clown: { name: 'Evil Clown', icon: '🤡', hp: 10, speed: 4.2, damage: 5, blockDamage: 5, range: 1.8, drops: { berries: 3, coconut: 1 } },
+  crab: { name: 'Rock Crab', icon: '🦀', hp: 10, speed: 3.0, damage: 5, blockDamage: 5, range: 1.6, drops: { raw_crab: 1 } },
+  serpent: { name: 'Sea Serpent', icon: '🐍', hp: 10, speed: 4.0, damage: 5, blockDamage: 0, range: 6, drops: { salmon: 2 }, water: true },
+  boss: { name: 'The Nightmare King', icon: '👹', hp: 300, speed: 3.2, damage: 10, blockDamage: 40, range: 4.5, drops: { iron: 40, golden_tuna: 3 }, boss: true },
 };
 
 // Tidal wave strength per wave number (1-based). Force is damage per layer, height in blocks.

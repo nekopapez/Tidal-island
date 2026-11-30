@@ -274,3 +274,9 @@ body.touch #log { top: 130px; font-size: 12px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 8px; }
 .tab { border: 2px solid #fff4; background: #ffffff1a; color: #fff; border-radius: 10px; padding: 6px 10px; font-weight: bold; font-size: 13px; }
 .tab.on { background: #ffd43b; color: #222; border-color: #fff; }
+
+.btn.arch { background: #ff922b; }
+#prompt .btn small { font-weight: normal; font-size: 11px; }
+#week { flex-wrap: wrap; max-width: 330px; margin-left: auto; margin-right: auto; }
+#week i { width: 22px; }
+@media (max-width: 760px) { #week { max-width: 250px; } #week i { width: 17px; } }

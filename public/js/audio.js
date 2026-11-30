@@ -16,6 +16,8 @@ export class Ambience {
     this.wind = this.loop('bandpass', 700, 0.6);
     this.rain = this.loop('highpass', 1400, 0.5);
     this.stream = this.loop('bandpass', 1700, 1.8);
+    this.rumble = this.loop('lowpass', 90, 1.0);
+    this.twister = this.loop('bandpass', 380, 0.9);
     this.nextBird = 2; this.nextCricket = 1; this.t = 0;
   }
   loop(type, freq, q) {
@@ -58,7 +60,7 @@ export class Ambience {
     s.connect(f).connect(g).connect(this.master); s.start(); s.stop(c.currentTime + 0.3);
   }
   // coast: 0 (inland) .. 1 (on the beach), river: 0..1, storm: 0..1
-  update(dt, { coast, river, night, storm, underwater }) {
+  update(dt, { coast, river, night, storm, underwater, quake = 0, tornado = 0 }) {
     if (this.ctx.state === 'suspended') return;
     this.t += dt;
     const swell = 0.6 + 0.4 * Math.sin(this.t * 0.45);
@@ -66,6 +68,8 @@ export class Ambience {
     this.set(this.wind, 0.02 + storm * 0.12 + (night ? 0.01 : 0));
     this.set(this.rain, storm * 0.16);
     this.set(this.stream, river * 0.06);
+    this.set(this.rumble, quake * 0.9);
+    this.set(this.twister, tornado * 0.35);
     this.nextBird -= dt; this.nextCricket -= dt;
     if (!night && storm < 0.3 && this.nextBird <= 0) { this.chirp(); this.nextBird = 2 + Math.random() * 6; }
     if (night && storm < 0.3 && this.nextCricket <= 0) { this.cricket(); this.nextCricket = 0.4 + Math.random() * 0.9; }

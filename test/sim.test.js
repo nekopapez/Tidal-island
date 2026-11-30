@@ -17,7 +17,12 @@ test('world generates with resources, caves, passengers', () => {
   const { room } = mkRoom();
   assert.ok(room.nodes.size > 400);
   assert.equal(room.passengers.filter(n => n.state === 'stone').length, 18);
-  assert.equal(room.passengers.filter(n => n.kind === 'castaway').length, 8);
+  assert.equal(room.passengers.filter(n => n.kind === 'castaway').length, 20);
+  // 12-day game: a few disaster days, never back to back, always one on day 12
+  const days = room.schedule.map(d => d.day);
+  assert.equal(days[days.length - 1], 12);
+  assert.ok(days.length >= 3 && days.length <= 6, 'disasters: ' + days);
+  for (let k = 1; k < days.length; k++) assert.ok(days[k] - days[k - 1] >= 2);
   assert.equal(room.caves.length, 4);
   assert.ok([...room.blocks.values()].every(b => b.type === 'bedrock'));
 });
@@ -58,7 +63,7 @@ test('reviving a passenger turns them into a worker who gathers to the stash', (
   const p = room.addPlayer('a', { name: 'G', look: {}, key: 'k1' });
   const n = room.passengers[0];
   p.x = n.x; p.z = n.z;
-  room.stash = { wood: 20, leaves: 8, rocks: 3, coconut: 1 };
+  room.stash = { wood: 5, stone: 2 };
   // stash must be in range
   if (!room.nearStash(p.x, p.z)) { n.x = room.base.x; n.z = room.base.z; p.x = n.x; p.z = n.z; }
   room.handle('a', 'interact', { kind: 'revive', id: n.id, role: 'worker' });
@@ -88,42 +93,39 @@ test('tidal wave: no shelter = swept away, strong wall = survived', () => {
   b.x = a.x + 30; b.z = a.z + 30;
   for (const p of [a, b]) p.y = room.ground(p.x, p.z);
   room.waveDir = { name: 'NORTH', vx: 0, vz: 1 };
-  wall(room, a, room.waveDir, 1, 'wood_block');
-  room.time = room.nextWaveTime - 0.05;
-  room.tick(0.1);
+  wall(room, a, room.waveDir, 2, 'stone_block');
+  room.activeDisaster = 'tsunami'; room.startWave();
   assert.ok(room.wave);
   for (let k = 0; k < 400 && room.wave; k++) { a.food = b.food = a.water = b.water = 100; room.tick(0.1); }
   assert.equal(room.wave, null);
-  assert.equal(room.wavesSurvived, 1);
+  assert.equal(room.disastersSurvived, 1);
   assert.equal(a.survived, 1);
   assert.equal(b.survived, 0);
   assert.ok(b.down || b.hp > 0);
 });
 
-test('wave 4 smashes a single wood wall and drops scraps', () => {
+test('a big later tsunami smashes a single wood wall and drops scraps', () => {
   const { room } = mkRoom();
   const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
   a.y = room.ground(a.x, a.z);
-  room.wavesSurvived = 3; room.wavesFaced = 3;
+  room.tsunamis = 3;
   room.waveDir = { name: 'EAST', vx: -1, vz: 0 };
   wall(room, a, room.waveDir, 3, 'wood_block');
-  room.time = room.nextWaveTime - 0.05;
-  for (let k = 0; k < 400; k++) { a.food = a.water = 100; room.tick(0.1); if (!room.wave && k > 5) break; }
-  assert.equal(room.wavesSurvived, 3, 'failed wave 4 with flimsy wood');
+  room.activeDisaster = 'tsunami'; room.startWave();
+  assert.equal(room.wave.height, 4, 'waves get bigger');
+  for (let k = 0; k < 400; k++) { a.food = a.water = 100; room.tick(0.1); if (!room.wave) break; }
+  assert.equal(a.survived, 0, 'flimsy wood did not hold');
   assert.ok([...room.pickups.values()].some(pk => pk.item === 'wood'));
 });
 
-test('surviving 5 waves gives a speedboat and escaping wins', () => {
+test('surviving 12 days brings the rescue speedboat and escaping wins', () => {
   const { room, sent } = mkRoom();
   const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
-  room.wavesSurvived = 4; room.wavesFaced = 4;
-  a.y = room.ground(a.x, a.z);
-  room.waveDir = { name: 'SOUTH', vx: 0, vz: -1 };
-  wall(room, a, room.waveDir, 3, 'iron_block');
-  wall(room, { x: a.x, z: a.z + 2 * -1 * -1 }, room.waveDir, 3, 'iron_block');
-  room.time = room.nextWaveTime - 0.05;
-  for (let k = 0; k < 400; k++) { a.food = a.water = a.hp = 100; room.tick(0.1); if (!room.wave && k > 5) break; }
-  assert.equal(room.wavesSurvived, 5);
+  room.noSpawn = true;
+  for (const d of room.schedule) d.done = true;
+  room.time = 12 * room.daySeconds - 0.5;
+  for (let k = 0; k < 10; k++) { a.food = a.water = 100; a.hp = 20; room.tick(0.1); }
+  assert.ok(room.rescued);
   assert.ok(a.tools.includes('speedboat'));
   // walk to the water
   const ang = room.crash.angle;
@@ -133,16 +135,26 @@ test('surviving 5 waves gives a speedboat and escaping wins', () => {
   assert.ok(sent.some(s => s[1] === 'victory'));
 });
 
-test('monsters spawn at night and attack walls in their way', () => {
+test('only one kind of monster comes each night, and the boss comes on night 10', () => {
   const { room } = mkRoom({ speed: 'normal' });
   const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
-  room.time = room.daySeconds * 0.8 + room.daySeconds; // night of day 2
-  run(room, 20);
-  assert.ok([...room.monsters.values()].some(m => ['zombie', 'gremlin'].includes(m.type)));
+  for (const d of room.schedule) d.done = true;
+  room.time = room.daySeconds * 1.67; // just before night 2
+  run(room, 25);
+  const kinds = new Set([...room.monsters.values()].filter(m => m.type !== 'crab' && m.type !== 'serpent').map(m => m.type));
+  assert.equal(kinds.size, 1, 'one kind: ' + [...kinds]);
+  assert.ok([...room.monsters.values()].every(m => m.maxHp === 10 || m.type === 'boss'), 'monsters have 10 health');
+  assert.ok([...room.monsters.values()].length <= 12, 'not too many');
   // dawn clears them
-  room.time = room.daySeconds * 3 - 0.5;
+  room.time = room.daySeconds * 2 - 0.5;
   run(room, 1);
-  assert.ok(![...room.monsters.values()].some(m => ['zombie', 'gremlin'].includes(m.type)));
+  assert.ok(![...room.monsters.values()].some(m => kinds.has(m.type)));
+  // night 10: the Nightmare King
+  room.time = room.daySeconds * 9.67;
+  run(room, 2);
+  assert.ok([...room.monsters.values()].some(m => m.type === 'boss'), 'boss arrived');
+  // monsters do 5 damage, people have 20 health
+  a.hp = 20; room.hurtPlayer(a, 5, 'zombie'); assert.equal(a.hp, 15);
 });
 
 test('cooking and water boiling at a campfire', () => {
@@ -158,6 +170,7 @@ test('cooking and water boiling at a campfire', () => {
   a.selected = 'bottle_fresh'; a.water = 20;
   room.handle('a', 'use', {});
   assert.equal(a.water, 65);
+  assert.equal(a.maxHp ?? 20, 20);
   assert.equal(a.inv.bottle_empty, 1);
 });
 
@@ -174,17 +187,55 @@ test('save and load round trip', () => {
   assert.ok(Number.isFinite(cellBase(1, 1, 5)) && cellCenter(0) === 1);
 });
 
-test('castaways join you when you bring them food', () => {
+test('castaways join as workers, soldiers or archers for the right price', () => {
   const { room } = mkRoom();
   const p = room.addPlayer('a', { name: 'G', look: {}, key: 'k1' });
-  const c = room.passengers.find(n => n.kind === 'castaway');
+  const [c, c2] = room.passengers.filter(n => n.kind === 'castaway');
   p.x = c.x + 1; p.z = c.z;
   room.handle('a', 'interact', { kind: 'recruit', id: c.id, role: 'soldier' });
-  assert.equal(c.state, 'castaway', 'no food yet');
-  p.inv = { berries: 4, coconut: 1 };
+  assert.equal(c.state, 'castaway', 'nothing to pay with yet');
+  p.inv = { wood: 5, stone: 2 };
   room.handle('a', 'interact', { kind: 'recruit', id: c.id, role: 'soldier' });
   assert.equal(c.state, 'awake');
   assert.equal(c.role, 'soldier');
+  assert.equal(c.hp, 20);
+  p.x = c2.x + 1; p.z = c2.z;
+  p.inv = { wood: 5, stone: 1, coconut: 2 };
+  room.handle('a', 'interact', { kind: 'recruit', id: c2.id, role: 'archer' });
+  assert.equal(c2.role, 'archer');
+});
+
+test('turrets do 5 damage and lasers do 10; monsters have 10 health', () => {
+  const { room } = mkRoom({ speed: 'normal' });
+  const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
+  room.noSpawn = true;
+  a.inv = { wood: 20, stone: 12, iron: 4 };
+  room.handle('a', 'build', { type: 'turret', x: a.x + 2, z: a.z });
+  room.handle('a', 'build', { type: 'laser', x: a.x - 2, z: a.z });
+  const [t, l] = [...room.placed.values()];
+  assert.equal(t.hp, 100); assert.equal(l.hp, 100);
+  const z1 = room.spawnMonster('zombie', false, { x: t.x + 8, z: t.z });
+  const z2 = room.spawnMonster('clown', false, { x: l.x - 8, z: l.z });
+  room.updateDefenses(0.1);
+  assert.ok(!room.monsters.has(z2.id), 'laser one-shots a 10 hp clown');
+  assert.equal(room.monsters.get(z1.id)?.hp, 5, 'turret does 5');
+});
+
+test('earthquakes crack walls and tornadoes tear through things', () => {
+  const { room } = mkRoom({ speed: 'normal' });
+  const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
+  room.noSpawn = true;
+  const i = toCell(a.x) + 3, j = toCell(a.z);
+  room.blocks.set(cellKey(i, j, 0), { i, j, l: 0, type: 'wood_block', hp: 100 });
+  room.activeDisaster = 'earthquake'; room.startQuake();
+  for (let k = 0; k < 200 && room.quake; k++) { a.hp = 20; a.food = a.water = 100; room.tick(0.1); }
+  assert.ok(!room.quake);
+  assert.ok((room.blocks.get(cellKey(i, j, 0))?.hp ?? 0) < 100, 'wall cracked');
+  room.blocks.set(cellKey(i, j, 0), { i, j, l: 0, type: 'wood_block', hp: 100 });
+  room.activeDisaster = 'tornado'; room.startTornado({ name: 'NORTH', vx: 0, vz: 1 });
+  room.tornado.x = cellCenter(i) + 1; room.tornado.z = cellCenter(j); room.tornado.tx = room.tornado.x; room.tornado.tz = room.tornado.z;
+  for (let k = 0; k < 30; k++) { a.hp = 20; room.tick(0.1); }
+  assert.ok((room.blocks.get(cellKey(i, j, 0))?.hp ?? 0) < 100, 'tornado tore at the wall');
 });
 
 test('roofs can hang over the side of a wall, and fall if the wall breaks', () => {
@@ -214,10 +265,11 @@ test('storms hurt people outside but not under a roof', () => {
   const i = toCell(a.x), j = toCell(a.z);
   room.blocks.set(cellKey(i, j, 2), { i, j, l: 2, type: 'thatch_roof', hp: 60 });
   room.nextStormAt = room.time + 1;
+  for (const d of room.schedule) d.done = true;
   for (let k = 0; k < 200; k++) { a.x = cellCenter(i); a.z = cellCenter(j); a.food = b.food = a.water = b.water = 100; room.tick(0.1); }
   assert.ok(room.storm, 'storm is raging');
-  assert.ok(a.hp >= 99, 'sheltered player is fine: ' + a.hp);
-  assert.ok(b.hp < 99 || b.down, 'exposed player got hurt: ' + b.hp);
+  assert.ok(a.hp >= 19.9, 'sheltered player is fine: ' + a.hp);
+  assert.ok(b.hp < 19.9 || b.down, 'exposed player got hurt: ' + b.hp);
 });
 
 test('helpers walk to the tent in a storm; without a tent they get hurt', () => {
@@ -226,10 +278,11 @@ test('helpers walk to the tent in a storm; without a tent they get hurt', () => 
     const a = room.addPlayer('a', { name: 'A', look: {}, key: 'ka' });
     room.noSpawn = true;
     const helpers = room.passengers.filter(n => n.state === 'stone').slice(0, 3);
-    for (const n of helpers) { n.state = 'awake'; n.role = 'worker'; n.hp = 60; }
+    for (const d of room.schedule) d.done = true;
+    for (const n of helpers) { n.state = 'awake'; n.role = 'worker'; n.hp = 20; }
     if (withTent) { a.inv = { leaves: 10, wood: 6 }; room.handle('a', 'build', { type: 'tent', x: a.x + 3, z: a.z }); }
     room.nextStormAt = room.time + 3;
-    let minHp = 60, snap = null;
+    let minHp = 20, snap = null;
     for (let k = 0; k < 600; k++) {
       a.food = a.water = a.hp = 100; room.tick(0.1);
       for (const n of helpers) minHp = Math.min(minHp, n.hp);
@@ -239,9 +292,9 @@ test('helpers walk to the tent in a storm; without a tent they get hurt', () => 
       const tent = [...room.placed.values()].find(p => p.type === 'tent');
       assert.ok(tent, 'tent built');
       for (const n of snap) assert.ok(Math.hypot(n.x - tent.x, n.z - tent.z) < 3.2, 'helper is in the tent during the storm');
-      assert.ok(minHp > 45, 'helpers stayed mostly safe: ' + minHp);
+      assert.ok(minHp > 15, 'helpers stayed mostly safe: ' + minHp);
     } else {
-      assert.ok(minHp < 55, 'helpers got hurt without shelter: ' + minHp);
+      assert.ok(minHp < 18, 'helpers got hurt without shelter: ' + minHp);
     }
   }
 });
@@ -258,10 +311,10 @@ test('campfire force field keeps monsters out until 100 hits break it', () => {
   const z = room.spawnMonster('zombie', false, { x: a.x + 20, z: a.z });
   z.hp = 99999;
   let closest = 99;
-  for (let k = 0; k < 600; k++) { a.hp = a.food = a.water = 100; room.updateMonsters(0.1); room.time += 0.1; closest = Math.min(closest, Math.hypot(z.x - fire.x, z.z - fire.z)); }
+  for (let k = 0; k < 600; k++) { a.hp = 20; a.food = a.water = 100; room.updateMonsters(0.1); room.time += 0.1; closest = Math.min(closest, Math.hypot(z.x - fire.x, z.z - fire.z)); }
   assert.ok(closest > 7.5, 'zombie stayed outside the field: ' + closest.toFixed(2));
   assert.ok(fire.field < 100 && fire.field > 0, 'zombie chipped the field 1 at a time: ' + fire.field);
-  assert.equal(a.hp, 100);
+  assert.equal(a.hp, 20);
   fire.field = 1;
   for (let k = 0; k < 40; k++) { room.updateMonsters(0.1); room.time += 0.1; }
   assert.equal(fire.field, 0, 'field broke');
@@ -279,8 +332,8 @@ test('new crafting recipes, armor and faster tools work', () => {
   room.handle('a', 'craft', { id: 'backpack' });
   assert.ok(['iron_axe', 'iron_armor', 'backpack'].every(t => p.tools.includes(t)));
   assert.equal(room.pouchMax(p), 200);
-  p.hp = 100; room.hurtPlayer(p, 20, 'zombie');
-  assert.equal(p.hp, 90, 'iron armor blocks half');
+  p.hp = 20; room.hurtPlayer(p, 10, 'zombie');
+  assert.equal(p.hp, 15, 'iron armor blocks half');
   const tree = [...room.nodes.values()].find(n => n.type === 'big_tree' && n.alive);
   p.x = tree.x + 1; p.z = tree.z; p.selected = 'iron_axe';
   for (let k = 0; k < 2; k++) { room.time += 1; room.handle('a', 'hit', { kind: 'node', id: tree.id }); }

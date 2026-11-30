@@ -2,7 +2,7 @@
 import {
   CELL, DAYS_PER_WAVE, WAVES_TO_WIN, NIGHT_START, BASE_CARRY, WAGON_CARRY, BASE_POUCH, POUCH_SLOTS,
   STASH_RANGE, CART_CARRY, BACKPACK_SLOTS, FIELD_RADIUS, FIELD_HP, MAX_PASSENGERS, CASTAWAYS, RECRUIT_COST, TENT_RADIUS, TENT_BEDS, SPEEDS, ITEMS, RECIPES, BUILDABLES, SCRAP_RETURN, REVIVE_COST, NODE_TYPES,
-  MONSTERS, ISLAND_LIMIT, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
+  MONSTERS, ISLAND_LIMIT, GAME_DAYS, PLAYER_HP, NPC_HP, BOSS_DAY, NIGHT_MONSTERS, DISASTERS, ROLE_COST, waveStats, mulberry32, terrainHeight, isBeach, coastRadius, riverAt, isRiver, cellKey, toCell, cellCenter, cellBase,
 } from '../public/shared.js';
 
 const TICK = 0.1;
@@ -42,6 +42,8 @@ export class Room {
     this.lastActive = Date.now();
     this.events = [];
     if (opts.state) this.load(opts.state); else this.generate();
+    if (!this.schedule) this.schedule = this.makeSchedule(1, GAME_DAYS);
+    this.tsunamis ??= 0; this.disastersSurvived ??= 0; this.rescued ??= false;
   }
 
   id(prefix) { return prefix + (this.nextId++).toString(36); }
@@ -55,7 +57,24 @@ export class Room {
   get day() { return Math.floor(this.time / this.daySeconds) + 1; }
   get dayFrac() { return (this.time / this.daySeconds) % 1; }
   get isNight() { return this.dayFrac >= NIGHT_START; }
-  get nextWaveTime() { return (this.wavesFaced + 1) * DAYS_PER_WAVE * this.daySeconds; }
+  get nextWaveTime() { const d = this.nextDisaster(); return d ? (d.day - 1 + 0.3) * this.daySeconds : Infinity; }
+  // A few random disaster days (never two days in a row); the last day always has one.
+  makeSchedule(fromDay, toDay) {
+    const types = Object.keys(DISASTERS), list = [];
+    let d = fromDay + 1 + Math.floor(this.rng() * 2);
+    while (d < toDay) { list.push(d); d += 2 + Math.floor(this.rng() * 2); }
+    if (list[list.length - 1] !== toDay) { if (list[list.length - 1] === toDay - 1) list.pop(); list.push(toDay); }
+    let last = null;
+    return list.map(day => {
+      let type = types[Math.floor(this.rng() * types.length)];
+      if (type === last) type = types[(types.indexOf(type) + 1) % types.length];
+      last = type;
+      const dirs = [['NORTH', 0, 1], ['SOUTH', 0, -1], ['EAST', -1, 0], ['WEST', 1, 0]];
+      const dd = dirs[Math.floor(this.rng() * 4)];
+      return { day, type, dir: { name: dd[0], vx: dd[1], vz: dd[2] }, done: false };
+    });
+  }
+  nextDisaster() { return this.schedule?.find(d => !d.done) || null; }
   ground(x, z) { return terrainHeight(x, z, this.seed); }
 
   // ---------------------------------------------------------------- world generation
@@ -138,7 +157,7 @@ export class Room {
       const r = 6 + rng() * 12;
       let x = this.crash.x + Math.cos(a) * r, z = this.crash.z + Math.sin(a) * r;
       if (this.ground(x, z) < 0.2) { x = this.base.x + (rng() - 0.5) * 16; z = this.base.z + (rng() - 0.5) * 16; }
-      this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: 60, owner: null });
+      this.passengers.push({ id: 'p' + k, x, z, hx: x, hz: z, ry: rng() * 6.28, state: 'stone', role: null, hp: NPC_HP, owner: null });
     }
 
     // Friendly castaways living alone in the jungle
@@ -147,7 +166,7 @@ export class Room {
       let p = null;
       for (let t = 0; t < 40 && !p; t++) { const q = randomLand(false); if (q && dist2(q.x, q.z, this.base.x, this.base.z) > 45 * 45) p = q; }
       if (!p) continue;
-      this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: 60, owner: null });
+      this.passengers.push({ id: 'c' + k, kind: 'castaway', name: NAMES[k % NAMES.length], x: p.x + 2, z: p.z, hx: p.x, hz: p.z, ry: 0, state: 'castaway', role: null, hp: NPC_HP, owner: null });
     }
     for (let k = 0; k < 26; k++) this.spawnChest(false);
     this.randomLand = randomLand;
@@ -207,14 +226,14 @@ export class Room {
       nodes: [...this.nodes.values()], blocks: [...this.blocks.values()], placed: [...this.placed.values()],
       chests: [...this.chests.values()], passengers: this.passengers, stash: this.stash,
       saved: { ...this.saved, ...Object.fromEntries([...this.players.values()].map(p => [p.key, this.savePlayer(p)])) },
-      escaped: this.escaped, nextStormAt: this.nextStormAt,
+      escaped: this.escaped, nextStormAt: this.nextStormAt, schedule: this.schedule, tsunamis: this.tsunamis, disastersSurvived: this.disastersSurvived, rescued: this.rescued, nightType: this.nightType, bossSpawned: this.bossSpawned,
     };
   }
   load(s) {
     Object.assign(this, {
       seed: s.seed, speed: s.speed, daySeconds: s.daySeconds, time: s.time, wavesSurvived: s.wavesSurvived,
       wavesFaced: s.wavesFaced, nextId: s.nextId, crash: s.crash, base: s.base, spawn: s.spawn, caves: s.caves,
-      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [], nextStormAt: s.nextStormAt,
+      stash: s.stash || {}, saved: s.saved || {}, escaped: s.escaped || [], nextStormAt: s.nextStormAt, schedule: s.schedule, tsunamis: s.tsunamis, disastersSurvived: s.disastersSurvived, rescued: s.rescued, nightType: s.nightType, bossSpawned: s.bossSpawned,
     });
     this.rng = mulberry32((this.seed ^ 0x5eed) + this.nextId);
     for (const n of s.nodes) this.nodes.set(n.id, n);
@@ -234,12 +253,12 @@ export class Room {
     const p = {
       id, key, name, look,
       x: this.spawn.x + (Math.random() - 0.5) * 4, z: this.spawn.z + (Math.random() - 0.5) * 4, y: 0, ry: 0, anim: 0,
-      hp: 100, food: 100, water: 100, inv: {}, tools: ['axe'], selected: 'axe', survived: 0, escaped: false,
+      hp: PLAYER_HP, food: 100, water: 100, inv: {}, tools: ['axe'], selected: 'axe', survived: 0, escaped: false,
       down: false, respawnAt: 0, lastHit: 0, cooking: null, fishing: null, joinedAt: Date.now(),
     };
-    if (s) Object.assign(p, { inv: s.inv, tools: s.tools, hp: Math.max(40, s.hp), food: Math.max(40, s.food),
+    if (s) Object.assign(p, { inv: s.inv, tools: s.tools, hp: Math.min(PLAYER_HP, Math.max(PLAYER_HP * 0.5, s.hp)), food: Math.max(40, s.food),
       water: Math.max(40, s.water), x: s.x, y: s.y, z: s.z, selected: s.selected, survived: s.survived || 0, escaped: !!s.escaped });
-    if (this.wavesSurvived >= WAVES_TO_WIN && !p.tools.includes('speedboat')) p.tools.push('speedboat');
+    if (this.rescued && !p.tools.includes('speedboat')) p.tools.push('speedboat');
     p.y = this.ground(p.x, p.z) + 0.1;
     this.players.set(id, p);
     this.msg(`${name} ${s ? 'is back on' : 'washed up on'} the island!`, 'join');
@@ -259,7 +278,7 @@ export class Room {
     return { id: p.id, name: p.name, look: p.look, x: p.x, y: p.y, z: p.z, ry: p.ry, hp: p.hp, sel: p.selected, down: p.down };
   }
   privateState(p) {
-    return { inv: p.inv, tools: p.tools, selected: p.selected, hp: p.hp, food: p.food, water: p.water,
+    return { inv: p.inv, tools: p.tools, selected: p.selected, hp: p.hp, maxHp: PLAYER_HP, food: p.food, water: p.water,
       carry: this.carried(p), carryMax: this.carryMax(p), pouch: this.pouchCount(p), pouchMax: this.pouchMax(p),
       cooking: p.cooking ? { item: p.cooking.item, left: p.cooking.until - this.time, total: p.cooking.total } : null,
       fishing: p.fishing ? p.fishing.state : null, survived: p.survived, escaped: p.escaped, down: p.down, exposed: !!p.exposed };
@@ -372,6 +391,12 @@ export class Room {
         if (d.waves != null) { this.wavesSurvived = d.waves; this.wavesFaced = d.waves; }
         if (d.spawn) this.spawnMonster(d.spawn, !!d.boss, d.at);
         if (d.storm) { this.storm = null; this.nextStormAt = this.time + 1; }
+        if (d.disaster && DISASTERS[d.disaster] && !this.activeDisaster && !this.wave) {
+          const dir = { name: 'NORTH', vx: 0, vz: 1 };
+          this.activeDisaster = d.disaster; this.broadcast('banner', { kind: 'disaster', type: d.disaster });
+          if (d.disaster === 'tsunami') { this.waveDir = dir; this.startWave(); } else if (d.disaster === 'earthquake') this.startQuake(); else this.startTornado(dir);
+        }
+        if (d.nightType) this.nightType = d.nightType;
         if (d.clear) for (const m of [...this.monsters.values()]) this.killMonster(m, null, true);
         if (d.nospawn != null) this.noSpawn = !!d.nospawn;
         this.sync(p);
@@ -455,13 +480,13 @@ export class Room {
     this.fx('poof', m.x, m.y + 1, m.z, { big: m.boss || m.type === 'dragon' });
     if (silent) return;
     const def = MONSTERS[m.type];
-    const drops = m.boss ? { iron: 25, golden_tuna: 3 } : def.drops;
+    const drops = def.drops;
     for (const k in drops) {
       if (by && by.inv) { const left = this.give(by, k, drops[k]); if (left) this.dropPickup(k, left, m.x, m.z); }
       else this.dropPickup(k, drops[k], m.x, m.z);
     }
     if (by && by.inv) { this.sendTo(by.id, 'gain', Object.keys(drops).map(k => `+${drops[k]} ${ITEMS[k].name}`)); this.sync(by); }
-    if (m.boss) this.msg(`🏆 ${by?.name || 'Your team'} defeated the Sea Serpent King!`, 'good');
+    if (m.boss) { this.msg(`🏆 ${by?.name || 'Your team'} DEFEATED THE NIGHTMARE KING!`, 'good'); this.broadcast('banner', { kind: 'bossdead' }); }
   }
 
   onUse(p) {
@@ -475,7 +500,7 @@ export class Room {
     if (!this.take(p, item)) return;
     if (def.food) p.food = Math.min(100, p.food + def.food);
     if (def.water) p.water = Math.min(100, p.water + def.water);
-    if (def.heal) p.hp = Math.min(100, p.hp + def.heal);
+    if (def.heal) p.hp = Math.min(PLAYER_HP, p.hp + def.heal);
     if (item === 'bottle_fresh') this.give(p, 'bottle_empty', 1);
     this.sendTo(p.id, 'gain', [`${def.icon} ${def.name}${def.food ? ` +${def.food} food` : ''}${def.water ? ` +${def.water} water` : ''}${def.heal ? ` +${def.heal} health` : ''}`]);
     if (!p.inv[item] && p.selected === item) p.selected = item === 'bottle_fresh' ? 'bottle_empty' : 'axe';
@@ -600,31 +625,31 @@ export class Room {
         const n = this.passengers.find(x => x.id === d.id);
         if (!n || n.state !== 'stone' || dist2(p.x, p.z, n.x, n.z) > 6 * 6) return;
         if (n.role && n.downUntil) return this.msg(`${n.role === 'soldier' ? 'This soldier' : 'This worker'} is resting. They'll wake up soon.`, 'warn', p.id);
-        const role = d.role === 'soldier' ? 'soldier' : 'worker';
-        if (!this.pay(p, REVIVE_COST)) return this.msg(`To revive a passenger you need ${costText(REVIVE_COST)} (your pouch + stash).`, 'warn', p.id);
-        n.state = 'awake'; n.role = role; n.hp = 60; n.owner = p.name; n.task = null;
+        const role = ROLE_COST[d.role] ? d.role : 'worker';
+        if (!this.pay(p, ROLE_COST[role])) return this.msg(`To wake a passenger up as a ${roleName(role)} you need ${costText(ROLE_COST[role])} (your bag + stash).`, 'warn', p.id);
+        n.state = 'awake'; n.role = role; n.hp = NPC_HP; n.owner = p.name; n.task = null;
         this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z, { big: true });
-        this.msg(`✨ ${p.name} revived a passenger as a ${role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'}!`, 'good');
+        this.msg(`✨ ${p.name} woke up a passenger as a ${roleName(role)}!`, 'good');
         this.sync(p);
         return;
       }
       case 'recruit': {
         const n = this.passengers.find(x => x.id === d.id);
         if (!n || n.state !== 'castaway' || dist2(p.x, p.z, n.x, n.z) > 7 * 7) return;
-        const role = d.role === 'soldier' ? 'soldier' : 'worker';
-        if (!this.pay(p, RECRUIT_COST)) return this.msg(`${n.name} is hungry! Bring ${costText(RECRUIT_COST)} and they'll join you.`, 'warn', p.id);
-        n.state = 'awake'; n.role = role; n.hp = 60; n.owner = p.name; n.task = null;
+        const role = ROLE_COST[d.role] ? d.role : 'worker';
+        if (!this.pay(p, ROLE_COST[role])) return this.msg(`${n.name} will join you as a ${roleName(role)} for ${costText(ROLE_COST[role])}.`, 'warn', p.id);
+        n.state = 'awake'; n.role = role; n.hp = NPC_HP; n.owner = p.name; n.task = null;
         this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z, { big: true });
-        this.msg(`🤝 ${n.name} the castaway joined ${p.name} as a ${role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'}!`, 'good');
+        this.msg(`🤝 ${n.name} the castaway joined ${p.name} as a ${roleName(role)}!`, 'good');
         this.sync(p);
         return;
       }
       case 'role': {
         const n = this.passengers.find(x => x.id === d.id);
         if (!n || n.state !== 'awake' || dist2(p.x, p.z, n.x, n.z) > 6 * 6) return;
-        n.role = n.role === 'worker' ? 'soldier' : 'worker'; n.task = null;
+        n.role = { worker: 'soldier', soldier: 'archer', archer: 'worker' }[n.role] || 'worker'; n.task = null;
         if (n.carry) { this.depositNpc(n); }
-        this.msg(`Passenger is now a ${n.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'}.`, 'info', p.id);
+        this.msg(`${n.name || 'Passenger'} is now a ${roleName(n.role)}.`, 'info', p.id);
         return;
       }
       case 'fill': {
@@ -714,7 +739,7 @@ export class Room {
         p.escaped = true;
         this.escaped.push({ name: p.name, day: this.day, at: Date.now() });
         this.msg(`🚤🏆 ${p.name} ESCAPED THE ISLAND! VICTORY!`, 'good');
-        this.sendTo(p.id, 'victory', { day: this.day, waves: this.wavesSurvived, survived: p.survived,
+        this.sendTo(p.id, 'victory', { day: this.day, waves: this.disastersSurvived, survived: p.survived,
           revived: this.passengers.filter(n => n.role).length, blocks: [...this.blocks.values()].filter(b => b.type !== BEDROCK).length });
         this.sync(p);
         return;
@@ -753,10 +778,7 @@ export class Room {
     const prevDay = this.day, wasNight = this.isNight;
     this.time += dt;
     if (this.day !== prevDay) this.onNewDay();
-    if (!wasNight && this.isNight) {
-      this.msg(`🌙 Night ${this.day} falls... monsters are coming out!`, 'warn');
-      this.broadcast('banner', { kind: 'night', day: this.day, dayOfWeek: ((this.day - 1) % DAYS_PER_WAVE) + 1 });
-    }
+    if (!wasNight && this.isNight) this.onNightfall();
     if (wasNight && !this.isNight) this.onDawn();
 
     this.updatePlayers(dt);
@@ -765,7 +787,8 @@ export class Room {
     this.updateMonsters(dt);
     this.updateNpcs(dt);
     this.updateStorm(dt);
-    if (!this.wave && this.time >= this.nextWaveTime) this.startWave();
+    this.updateDefenses(dt);
+    this.updateDisasters(dt);
     if (this.wave) this.updateWave(dt);
     this.snapshot();
   }
@@ -773,7 +796,13 @@ export class Room {
   clock() {
     return {
       time: this.time, day: this.day, frac: this.dayFrac, daySeconds: this.daySeconds, nextWave: this.nextWaveTime,
-      waveNum: this.wavesSurvived + 1, survived: this.wavesSurvived, dir: this.waveDir, wave: this.wave
+      gameDays: GAME_DAYS, daysLeft: Math.max(0, GAME_DAYS - this.day + 1), rescued: this.rescued, night: this.nightType || null,
+      // upcoming disasters: the type is only shown the day before
+      sched: this.schedule.map(d => ({ day: d.day, done: d.done, type: d.done || d.day - this.day <= 1 ? d.type : null })),
+      quake: this.quake ? { left: Math.round(this.quake.end - this.time) } : null,
+      tornado: this.tornado ? { x: +this.tornado.x.toFixed(1), z: +this.tornado.z.toFixed(1) } : null,
+      active: this.activeDisaster || null,
+      waveNum: this.tsunamis + 1, survived: this.disastersSurvived, dir: this.waveDir, wave: this.wave
         ? { s: this.wave.s, vx: this.wave.vx, vz: this.wave.vz, height: this.wave.height, s0: this.wave.s0, s1: this.wave.s1 } : null,
       win: WAVES_TO_WIN,
       storm: this.storm ? { phase: this.storm.phase, left: Math.round((this.storm.phase === 'warning' ? this.storm.start : this.storm.end) - this.time) } : null,
@@ -790,18 +819,37 @@ export class Room {
   }
 
   onNewDay() {
-    const daysLeft = Math.ceil((this.nextWaveTime - this.time) / this.daySeconds);
-    this.broadcast('banner', { kind: 'day', day: this.day, dayOfWeek: ((this.day - 1) % DAYS_PER_WAVE) + 1, daysLeft, wave: this.wavesSurvived + 1 });
-    if (daysLeft === 1) {
-      const dirs = [['NORTH', 0, 1], ['SOUTH', 0, -1], ['EAST', -1, 0], ['WEST', 1, 0]];
-      // vx,vz = direction the water travels. "from the north" means it travels south (+z is south on our map)
-      const d = dirs[Math.floor(this.rng() * 4)];
-      this.waveDir = { name: d[0], vx: d[1], vz: d[2] };
-      this.msg(`🌊 The ocean is pulling back... TIDAL WAVE #${this.wavesSurvived + 1} hits at dawn, coming from the ${d[0]}!`, 'danger');
-      if (this.wavesSurvived + 1 >= WAVES_TO_WIN && ![...this.monsters.values()].some(m => m.boss)) this.spawnMonster('serpent', true);
-    } else if (daysLeft > 1) {
-      this.msg(`☀️ Day ${this.day}. ${daysLeft} days until tidal wave #${this.wavesSurvived + 1}.`, 'info');
+    const daysLeft = Math.max(0, GAME_DAYS - this.day + 1);
+    const today = this.schedule.find(d => d.day === this.day && !d.done);
+    const tomorrow = this.schedule.find(d => d.day === this.day + 1 && !d.done);
+    this.broadcast('banner', { kind: 'day', day: this.day, daysLeft, today: today?.type, tomorrow: tomorrow?.type, dir: (today || tomorrow)?.dir?.name, rescued: this.rescued });
+    if (today) this.msg(`${DISASTERS[today.type].icon} TODAY: a ${DISASTERS[today.type].name}${today.type === 'tsunami' ? ` from the ${today.dir.name}` : ''} is coming soon! ${DISASTERS[today.type].tip}`, 'danger');
+    if (tomorrow) {
+      this.msg(`⚠️ TOMORROW: ${DISASTERS[tomorrow.type].icon} ${DISASTERS[tomorrow.type].name}${tomorrow.type === 'tsunami' ? ` from the ${tomorrow.dir.name}` : ''}! ${DISASTERS[tomorrow.type].tip}`, 'danger');
+      if (tomorrow.type === 'tsunami') this.waveDir = tomorrow.dir;
     }
+    if (!this.rescued) this.msg(`☀️ Day ${this.day} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left until the rescue boat!`, 'info');
+    // after the rescue the island keeps going: more disasters every few days
+    if (this.day > GAME_DAYS && !this.nextDisaster()) this.schedule.push(...this.makeSchedule(this.day, this.day + 4));
+  }
+  onNightfall() {
+    if (this.day === BOSS_DAY && !this.bossSpawned) {
+      this.nightType = 'boss';
+      this.bossSpawned = true;
+      this.msg('👹 THE NIGHTMARE KING HAS AWOKEN! Defend your camp with everything you have!', 'danger');
+      this.broadcast('banner', { kind: 'night', day: this.day, monster: 'boss' });
+      const players = [...this.players.values()].filter(p => !p.down && !p.escaped);
+      const anchor = players[0];
+      const at = anchor ? this.randomPointNear(anchor.x, anchor.z, 40, 60, 'land') : null;
+      this.spawnMonster('boss', true, at);
+      return;
+    }
+    // one kind of monster each night (never the same two nights in a row)
+    const choices = NIGHT_MONSTERS.filter(t => t !== this.nightType && (t !== 'dragon' || this.day >= 3));
+    this.nightType = choices[Math.floor(this.rng() * choices.length)];
+    const def = MONSTERS[this.nightType];
+    this.msg(`🌙 Night ${this.day}: ${def.icon} ${def.name.toUpperCase()}S are coming tonight!`, 'warn');
+    this.broadcast('banner', { kind: 'night', day: this.day, monster: this.nightType });
   }
   // ------------------------------------------------ campfire force fields
   fieldAt(x, z) {
@@ -824,7 +872,7 @@ export class Room {
     this.restoreFields();
     let n = 0;
     for (const m of [...this.monsters.values()]) {
-      if (m.type === 'zombie' || m.type === 'gremlin' || m.type === 'dragon') { this.killMonster(m, null, true); n++; }
+      if (NIGHT_MONSTERS.includes(m.type)) { this.killMonster(m, null, true); n++; }
     }
     if (n) this.msg('☀️ The sun rises and the night monsters crumble to dust!', 'good');
   }
@@ -840,8 +888,8 @@ export class Room {
       if (p.escaped) continue;
       p.food = Math.max(0, p.food - foodRate * dt);
       p.water = Math.max(0, p.water - waterRate * dt);
-      if (p.food <= 0 || p.water <= 0) this.hurtPlayer(p, 1.2 * dt, null, true);
-      else if (p.food > 40 && p.water > 40 && p.hp < 100 && !p.exposed) p.hp = Math.min(100, p.hp + 0.6 * dt);
+      if (p.food <= 0 || p.water <= 0) this.hurtPlayer(p, 0.25 * dt, 'hunger', true);
+      else if (p.food > 40 && p.water > 40 && p.hp < PLAYER_HP && !p.exposed) p.hp = Math.min(PLAYER_HP, p.hp + 0.12 * dt);
       if (p.cooking && this.time >= p.cooking.until) {
         const it = p.cooking.item; p.cooking = null;
         if (this.take(p, it)) {
@@ -888,13 +936,13 @@ export class Room {
   knockOut(p, why) {
     p.hp = 0; p.down = true; p.respawnAt = this.time + 5; p.cooking = null; p.fishing = null;
     for (const k of ['wood', 'stone', 'iron']) if (p.inv[k]) { this.dropPickup(k, p.inv[k], p.x, p.z, 2); delete p.inv[k]; }
-    const reason = why === 'lightning' ? 'was struck by lightning' : why === 'storm' ? 'got too cold in the storm' : why === 'wave' ? 'was swept away by the wave' : why === 'hunger' ? 'fainted from hunger' : why ? `was knocked out by a ${MONSTERS[why]?.name || why}` : 'fainted';
+    const reason = why === 'tornado' ? 'got caught in the tornado' : why === 'quake' ? 'was hit by falling rocks' : why === 'lightning' ? 'was struck by lightning' : why === 'storm' ? 'got too cold in the storm' : why === 'wave' ? 'was swept away by the wave' : why === 'hunger' ? 'fainted from hunger' : why ? `was knocked out by a ${MONSTERS[why]?.name || why}` : 'fainted';
     this.msg(`💫 ${p.name} ${reason}!`, 'warn');
     this.sendTo(p.id, 'down', { why: reason });
     this.sync(p);
   }
   respawnPlayer(p) {
-    p.down = false; p.hp = 70; p.food = Math.max(p.food, 45); p.water = Math.max(p.water, 45);
+    p.down = false; p.hp = Math.round(PLAYER_HP * 0.7); p.food = Math.max(p.food, 45); p.water = Math.max(p.water, 45);
     p.x = this.spawn.x + (Math.random() - 0.5) * 4; p.z = this.spawn.z + (Math.random() - 0.5) * 4;
     p.y = this.ground(p.x, p.z) + 0.5;
     this.sendTo(p.id, 'teleport', { x: p.x, y: p.y, z: p.z });
@@ -912,7 +960,7 @@ export class Room {
     }
     for (const n of this.passengers) {
       if (n.downUntil && this.time >= n.downUntil && n.state === 'stone') {
-        n.downUntil = 0; n.state = 'awake'; n.hp = 60; n.task = null;
+        n.downUntil = 0; n.state = 'awake'; n.hp = NPC_HP; n.task = null;
         this.fx('sparkle', n.x, this.ground(n.x, n.z) + 1, n.z);
       }
     }
@@ -957,14 +1005,13 @@ export class Room {
     }
     if (!p) return;
     const def = MONSTERS[type];
-    const hpScale = 1 + this.wavesSurvived * 0.25 + (((this.day - 1) % DAYS_PER_WAVE)) * 0.04;
-    const maxHp = Math.round((boss ? 600 : def.hp) * hpScale);
+    const maxHp = def.hp;
+    boss = !!def.boss;
     const id = this.id('m');
     const m = { id, type, x: p.x, z: p.z, y: 0, ry: 0, hp: maxHp, maxHp, boss, target: null, retarget: 0, attackAt: -9, wander: null, hitAt: -9, night: this.isNight };
     m.y = type === 'serpent' ? 0 : this.ground(m.x, m.z) + (def.flying ? 7 : 0);
     this.monsters.set(id, m);
-    if (boss) this.msg('🐍 The SEA SERPENT KING rises from the ocean near the crash site!', 'danger');
-    else if (type === 'dragon') this.msg('🐉 A dragon is circling the island!', 'danger');
+    if (type === 'dragon') this.msg('🐉 A dragon is circling the island!', 'danger');
     return m;
   }
   updateSpawning(dt) {
@@ -975,20 +1022,13 @@ export class Room {
     const nPlayers = [...this.players.values()].filter(p => !p.escaped && !p.down).length;
     if (!nPlayers) return;
     const count = (t) => { let n = 0; for (const m of this.monsters.values()) if (t.includes(m.type)) n++; return n; };
-    const w = this.wavesSurvived;
-    if (this.isNight && !this.wave) {
-      const dayOfWeek = ((this.day - 1) % DAYS_PER_WAVE) + 1; // 1..7
-      const cap = this.day === 1 ? 1 + nPlayers : Math.min(36, 2 + 3 * w + 2 * nPlayers + dayOfWeek);
-      if (count(['zombie', 'gremlin', 'dragon']) < cap) {
-        const r = this.rng();
-        const dragons = count(['dragon']);
-        if (w >= 1 && r < 0.12 && dragons < 1 + Math.floor(w / 2)) this.spawnMonster('dragon');
-        else if (r < 0.45 && this.day >= 2) this.spawnMonster('gremlin');
-        else this.spawnMonster('zombie');
-      }
+    // only ONE kind of monster each night, and not too many of them
+    if (this.isNight && !this.wave && this.nightType && this.nightType !== 'boss') {
+      const cap = Math.min(10, 2 + Math.floor(this.day / 3) + nPlayers);
+      if (count([this.nightType]) < (this.nightType === 'dragon' ? Math.ceil(cap / 2) : cap)) this.spawnMonster(this.nightType);
     }
-    if (count(['crab']) < 4 + nPlayers * 2 && this.rng() < 0.5) this.spawnMonster('crab');
-    if (count(['serpent']) < 1 + Math.min(3, w) && this.rng() < 0.15) this.spawnMonster('serpent');
+    if (count(['crab']) < 2 + nPlayers && this.rng() < 0.3) this.spawnMonster('crab');
+    if (count(['serpent']) < 1 && this.rng() < 0.1) this.spawnMonster('serpent');
   }
 
   findTarget(m, range) {
@@ -1003,10 +1043,16 @@ export class Room {
       const d = dist2(n.x, n.z, m.x, m.z) * 1.3;
       if (d < bd) { bd = d; best = { kind: 'npc', id: n.id }; }
     }
+    for (const pl of this.placed.values()) {
+      if (!BUILDABLES[pl.type]?.defense) continue;
+      const d = dist2(pl.x, pl.z, m.x, m.z) * 1.15;
+      if (d < bd) { bd = d; best = { kind: 'placed', id: pl.id }; }
+    }
     return best;
   }
   resolveTarget(t) {
     if (!t) return null;
+    if (t.kind === 'placed') { const pl = this.placed.get(t.id); return pl ? { x: pl.x, z: pl.z, placedId: pl.id } : null; }
     if (t.kind === 'player') { const p = this.players.get(t.id); return p && !p.down && !p.escaped ? p : null; }
     if (t.kind === 'npc') { const n = this.passengers.find(x => x.id === t.id); return n && n.state === 'awake' ? n : null; }
     if (t.kind === 'block') return this.blocks.get(t.key) ? { x: cellCenter(this.blocks.get(t.key).i), z: cellCenter(this.blocks.get(t.key).j), block: t.key } : null;
@@ -1120,7 +1166,7 @@ export class Room {
         tx = m.wander.x; tz = m.wander.z;
       }
       const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
-      const range = tgt?.block ? 1.9 : def.range + (tgt?.id ? 0 : 0);
+      const range = tgt?.block ? 1.9 + (def.boss ? 2 : 0) : tgt?.placedId ? 2.2 + (def.boss ? 2 : 0) : def.range;
       const speed = def.speed * (tgt ? 1 : 0.45) * (m.boss ? 1.2 : 1);
       if (d > 0.01) m.ry = Math.atan2(dx, dz);
       const shield = !def.water && tgt ? this.fieldAt(tx, tz) : null;
@@ -1133,7 +1179,8 @@ export class Room {
         if (this.time - m.attackAt > (m.boss ? 1.6 : 1.2)) {
           m.attackAt = this.time;
           if (tgt.block) this.damageBlock(tgt.block, def.blockDamage, 'monster');
-          else if (m.target.kind === 'player') this.hurtPlayer(tgt, def.damage * (m.boss ? 2 : 1) * (1 + this.wavesSurvived * 0.1), m.type);
+          else if (tgt.placedId) this.damagePlaced(this.placed.get(tgt.placedId), def.damage, 'monster');
+          else if (m.target.kind === 'player') this.hurtPlayer(tgt, def.damage, m.type);
           else this.hurtNpc(tgt, def.damage);
         }
       } else if (d > 0.3) {
@@ -1236,8 +1283,9 @@ export class Room {
       }
       if (!sheltering) n.bed = null;
       if (sheltering && this.covered(n.x, n.z, this.ground(n.x, n.z))) { n.moved = true; continue; }
-      if (n.hp < 60 && !this.storm) n.hp = Math.min(60, n.hp + dt * 0.5);
+      if (n.hp < NPC_HP && !this.storm) n.hp = Math.min(NPC_HP, n.hp + dt * 0.15);
       if (n.role === 'worker') this.workerAI(n, dt);
+      else if (n.role === 'archer') this.archerAI(n, dt);
       else this.soldierAI(n, dt);
       n.moved = true;
     }
@@ -1303,7 +1351,7 @@ export class Room {
       else {
         n.busy = true; n.ry = Math.atan2(foe.x - n.x, foe.z - n.z);
         n.atk = (n.atk || 0) - dt;
-        if (n.atk <= 0) { n.atk = 0.9; this.damageMonster(foe, 13 + this.wavesSurvived * 3, null); }
+        if (n.atk <= 0) { n.atk = 0.9; this.damageMonster(foe, 10, null); }
       }
       return;
     }
@@ -1311,6 +1359,27 @@ export class Room {
     const idx = parseInt(n.id.slice(1)) || 0;
     const a = this.time * 0.05 + idx * 1.1;
     const px = home.x + Math.cos(a) * 9, pz = home.z + Math.sin(a) * 9;
+    if (this.ground(px, pz) > 0) this.walk(n, px, pz, 2.2, dt);
+  }
+
+  // archers stay back near the shelter and shoot arrows
+  archerAI(n, dt) {
+    const home = this._center || this.base;
+    let foe = null, fd = 20 * 20;
+    for (const m of this.monsters.values()) { const d = dist2(m.x, m.z, n.x, n.z); if (d < fd) { fd = d; foe = m; } }
+    if (foe) {
+      n.busy = true; n.ry = Math.atan2(foe.x - n.x, foe.z - n.z);
+      n.atk = (n.atk || 0) - dt;
+      if (n.atk <= 0) {
+        n.atk = 1.2;
+        this.broadcast('shot', { kind: 'arrow', x: n.x, y: this.ground(n.x, n.z) + 1.6, z: n.z, tx: foe.x, ty: foe.y + 1.2, tz: foe.z });
+        this.damageMonster(foe, 5, null);
+      }
+      return;
+    }
+    const idx = parseInt(n.id.slice(1)) || 0;
+    const a = idx * 2.4;
+    const px = home.x + Math.cos(a) * 5, pz = home.z + Math.sin(a) * 5;
     if (this.ground(px, pz) > 0) this.walk(n, px, pz, 2.2, dt);
   }
 
@@ -1343,6 +1412,7 @@ export class Room {
   updateStorm(dt) {
     if (this.nextStormAt == null) this.nextStormAt = this.daySeconds * (1.1 + this.rng() * 0.6);
     const warnTime = Math.min(25, this.daySeconds * 0.2);
+    if (!this.storm && this.time >= this.nextStormAt - warnTime && this.schedule.some(d => d.day === Math.floor(this.nextStormAt / this.daySeconds) + 1)) this.nextStormAt += this.daySeconds;
     if (!this.storm && this.time >= this.nextStormAt - warnTime) {
       const dur = Math.max(35, this.daySeconds * 0.3);
       this.storm = { phase: 'warning', start: this.nextStormAt, end: this.nextStormAt + dur, strikeAt: this.nextStormAt + 2 };
@@ -1362,11 +1432,11 @@ export class Room {
     for (const p of this.players.values()) {
       if (p.down || p.escaped) continue;
       p.exposed = !this.covered(p.x, p.z, p.y);
-      if (p.exposed) { exposed.push(p); this.hurtPlayer(p, 0.55 * dt, 'storm', true); }
+      if (p.exposed) { exposed.push(p); this.hurtPlayer(p, 0.12 * dt, 'storm', true); }
     }
     for (const n of this.passengers) {
       if (n.state !== 'awake') continue;
-      if (!this.covered(n.x, n.z, this.ground(n.x, n.z))) { exposed.push(n); this.hurtNpc(n, 0.45 * dt); }
+      if (!this.covered(n.x, n.z, this.ground(n.x, n.z))) { exposed.push(n); this.hurtNpc(n, 0.12 * dt); }
     }
     // lightning
     if (this.time >= st.strikeAt) {
@@ -1382,8 +1452,8 @@ export class Room {
         if (n.alive && (n.type === 'big_tree' || n.type === 'palm') && dist2(n.x, n.z, x, z) < 4 * 4) { x = n.x; z = n.z; y = this.ground(x, z) + 8; this.harvestNode(n, null); break; }
       }
       this.broadcast('lightning', { x, y, z });
-      for (const p of players) if (dist2(p.x, p.z, x, z) < 3 * 3 && !this.covered(p.x, p.z, p.y)) this.hurtPlayer(p, 22, 'lightning');
-      for (const n of this.passengers) if (n.state === 'awake' && dist2(n.x, n.z, x, z) < 3 * 3 && !this.covered(n.x, n.z, this.ground(n.x, n.z))) this.hurtNpc(n, 45);
+      for (const p of players) if (dist2(p.x, p.z, x, z) < 3 * 3 && !this.covered(p.x, p.z, p.y)) this.hurtPlayer(p, 5, 'lightning');
+      for (const n of this.passengers) if (n.state === 'awake' && dist2(n.x, n.z, x, z) < 3 * 3 && !this.covered(n.x, n.z, this.ground(n.x, n.z))) this.hurtNpc(n, 5);
     }
     if (this.time >= st.end) {
       this.storm = null;
@@ -1393,10 +1463,126 @@ export class Room {
     }
   }
 
+  // ------------------------------------------------ disasters
+  updateDisasters(dt) {
+    // the rescue boat comes at the end of day 12
+    if (!this.rescued && this.time >= GAME_DAYS * this.daySeconds) {
+      this.rescued = true;
+      for (const p of this.players.values()) if (!p.tools.includes('speedboat')) { p.tools.push('speedboat'); p.selected = 'speedboat'; this.sync(p); }
+      this.msg(`🚤 YOU SURVIVED ${GAME_DAYS} DAYS! The rescue SPEEDBOAT is here: take it to the water to escape!`, 'good');
+      this.broadcast('banner', { kind: 'rescue' });
+    }
+    const d = this.nextDisaster();
+    if (d && !this.activeDisaster && !this.wave && this.time >= (d.day - 1 + 0.3) * this.daySeconds) {
+      d.done = true;
+      this.activeDisaster = d.type;
+      this.broadcast('banner', { kind: 'disaster', type: d.type });
+      for (const p of this.players.values()) if (!p.down) { p.cooking = null; p.fishing = null; }
+      if (d.type === 'tsunami') { this.waveDir = d.dir; this.startWave(); }
+      else if (d.type === 'earthquake') this.startQuake();
+      else this.startTornado(d.dir);
+    }
+    if (this.quake) this.updateQuake(dt);
+    if (this.tornado) this.updateTornado(dt);
+  }
+  finishDisaster(type) {
+    this.activeDisaster = null;
+    const ok = [...this.players.values()].some(p => !p.down && !p.escaped);
+    if (ok) this.disastersSurvived++;
+    this.broadcast('wave_result', { ok, type, survived: this.disastersSurvived });
+    this.msg(ok ? `🎉 You survived the ${DISASTERS[type].name}! (${this.disastersSurvived} disaster${this.disastersSurvived > 1 ? 's' : ''} survived)` : `😵 The ${DISASTERS[type].name} knocked everyone out... rebuild and keep going!`, ok ? 'good' : 'danger');
+  }
+
+  startQuake() {
+    this.quake = { end: this.time + 16, rockAt: this.time + 1 };
+    this.msg('🌋 EARTHQUAKE! The whole island is shaking!', 'danger');
+    // the ground cracks open and stone spills out
+    for (const p of this.players.values()) for (let k = 0; k < 3; k++) {
+      const a = Math.random() * 6.28, r = 6 + Math.random() * 14;
+      if (this.ground(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) > 0.3) this.dropPickup('stone', 3 + Math.floor(Math.random() * 4), p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, 1);
+    }
+  }
+  updateQuake(dt) {
+    const q = this.quake;
+    for (const [key, b] of [...this.blocks]) {
+      if (b.type === BEDROCK || Math.random() > dt * 0.55) continue;
+      this.damageBlock(key, (8 + Math.random() * 16) * (1 + b.l * 0.5), 'quake');
+    }
+    for (const pl of [...this.placed.values()]) if (Math.random() < dt * 0.3) this.damagePlaced(pl, 6, 'quake');
+    if (this.time >= q.rockAt) {
+      q.rockAt = this.time + 1.5;
+      for (const p of this.players.values()) if (!p.down && !p.escaped && Math.random() < 0.3) { this.hurtPlayer(p, 2, 'quake'); this.fx('poof', p.x, p.y + 2.5, p.z); }
+    }
+    if (this.time >= q.end) { this.quake = null; this.finishDisaster('earthquake'); }
+  }
+
+  startTornado(dir) {
+    const a = Math.atan2(-dir.vz, -dir.vx); // starts on the side it was announced from
+    const R = coastRadius(a, this.seed) + 10;
+    const home = this.shelterCenter();
+    this.tornado = { x: Math.cos(a) * R, z: Math.sin(a) * R, end: this.time + 45, tx: home.x, tz: home.z, passed: false, hitT: 0 };
+    this.msg(`🌪️ A TORNADO is touching down on the ${dir.name} side and heading inland!`, 'danger');
+  }
+  updateTornado(dt) {
+    const t = this.tornado, R = 9;
+    // drift toward the camp, wobbling, then keep going out the other side
+    const dx = t.tx - t.x, dz = t.tz - t.z, d = Math.hypot(dx, dz);
+    if (!t.passed && d < 6) { t.passed = true; t.vx = dx / (d || 1); t.vz = dz / (d || 1); }
+    let vx = t.passed ? t.vx : dx / (d || 1), vz = t.passed ? t.vz : dz / (d || 1);
+    const wob = Math.sin(this.time * 0.7) * 0.6;
+    const sp = 6.5;
+    t.x += (vx * Math.cos(wob) - vz * Math.sin(wob)) * sp * dt;
+    t.z += (vx * Math.sin(wob) + vz * Math.cos(wob)) * sp * dt;
+    // rip things up
+    for (const [key, b] of [...this.blocks]) {
+      if (b.type === BEDROCK) continue;
+      if (dist2(cellCenter(b.i), cellCenter(b.j), t.x, t.z) < R * R && Math.random() < dt * 3) this.damageBlock(key, 12 * (1 + Math.random()), 'tornado');
+    }
+    for (const pl of [...this.placed.values()]) if (dist2(pl.x, pl.z, t.x, t.z) < R * R) this.damagePlaced(pl, 25 * dt, 'tornado');
+    for (const n of this.nodes.values()) if (n.alive && dist2(n.x, n.z, t.x, t.z) < 6 * 6 && Math.random() < dt * 1.5) this.harvestNode(n, null);
+    for (const m of [...this.monsters.values()]) if (dist2(m.x, m.z, t.x, t.z) < 6 * 6 && !MONSTERS[m.type].boss) this.killMonster(m, null, true);
+    for (const pk of [...this.pickups.values()]) if (dist2(pk.x, pk.z, t.x, t.z) < 8 * 8 && Math.random() < dt * 2) { this.pickups.delete(pk.id); this.broadcast('pickup', { id: pk.id, removed: true }); }
+    for (const p of this.players.values()) if (!p.down && !p.escaped && dist2(p.x, p.z, t.x, t.z) < R * R && !this.covered(p.x, p.z, p.y)) this.hurtPlayer(p, 2.2 * dt, 'tornado', true);
+    for (const n of this.passengers) if (n.state === 'awake' && dist2(n.x, n.z, t.x, t.z) < R * R && !this.covered(n.x, n.z, this.ground(n.x, n.z))) this.hurtNpc(n, 2.2 * dt);
+    const out = Math.hypot(t.x, t.z) > coastRadius(Math.atan2(t.z, t.x), this.seed) + 25;
+    if (this.time >= t.end || (t.passed && out)) { this.tornado = null; this.finishDisaster('tornado'); }
+  }
+
+  damagePlaced(pl, dmg, cause) {
+    if (!this.placed.has(pl.id)) return;
+    const before = pl.hp;
+    pl.hp -= dmg;
+    if (pl.hp <= 0) {
+      this.placed.delete(pl.id);
+      this.broadcast('placed', { id: pl.id, removed: true });
+      this.fx('poof', pl.x, pl.y + 1, pl.z, { big: true });
+      const cost = BUILDABLES[pl.type].cost;
+      for (const k in cost) this.dropPickup(k, Math.max(1, Math.floor(cost[k] * SCRAP_RETURN)), pl.x, pl.z, 2);
+      if (BUILDABLES[pl.type].defense) this.msg(`💥 A ${BUILDABLES[pl.type].name} was destroyed${cause === 'monster' ? ' by monsters' : ''}!`, 'warn');
+    } else if (Math.floor(before / 10) !== Math.floor(pl.hp / 10)) this.broadcast('placed', { ...pl, hit: true });
+  }
+
+  // turrets and lasers shoot the closest monster
+  updateDefenses(dt) {
+    for (const pl of this.placed.values()) {
+      const def = BUILDABLES[pl.type]?.defense;
+      if (!def) continue;
+      pl.cd = (pl.cd || 0) - dt;
+      if (pl.cd > 0) continue;
+      let best = null, bd = def.range * def.range;
+      for (const m of this.monsters.values()) { const d = dist2(m.x, m.z, pl.x, pl.z); if (d < bd) { bd = d; best = m; } }
+      if (!best) continue;
+      pl.cd = def.rate;
+      this.broadcast('shot', { kind: pl.type, x: pl.x, y: pl.y + 2.6, z: pl.z, tx: best.x, ty: best.y + 1.2, tz: best.z });
+      this.damageMonster(best, def.damage, null);
+    }
+  }
+
   // ------------------------------------------------ tidal wave
   startWave() {
-    const n = this.wavesSurvived + 1;
-    const st = waveStats(n);
+    this.tsunamis = (this.tsunamis || 0) + 1;
+    const n = this.tsunamis;
+    const st = { height: Math.min(4, 1 + Math.ceil(n / 1.5)), force: 150 + 130 * (n - 1) }; // bigger every time
     const dir = this.waveDir || { name: 'NORTH', vx: 0, vz: 1 };
     const span = ISLAND_LIMIT + 20;
     this.wave = {
@@ -1411,7 +1597,7 @@ export class Room {
       if (!cells.has(ck)) cells.set(ck, { i: b.i, j: b.j, p: this.waveP(cellCenter(b.i), cellCenter(b.j)) });
     }
     this.wave.cells = [...cells.values()].sort((a, b) => a.p - b.p);
-    this.msg(`🌊🌊 TIDAL WAVE #${n} IS HERE! Get inside your shelter!`, 'danger');
+    this.msg(`🌊🌊 TSUNAMI! A ${st.height * 2}-meter wave is coming from the ${dir.name}! Get behind your walls!`, 'danger');
     for (const p of this.players.values()) if (!p.down) { p.cooking = null; p.fishing = null; }
   }
   waveP(x, z) { return x * this.wave.vx + z * this.wave.vz; }
@@ -1487,31 +1673,20 @@ export class Room {
     this.wave = null;
     this.wavesFaced++;
     this.waveDir = null;
-    const survived = w.safe.size > 0;
     for (const id of w.safe) { const p = this.players.get(id); if (p) p.survived++; }
-    if (survived) {
-      this.wavesSurvived++;
-      const names = [...w.safe].map(id => this.players.get(id)?.name).filter(Boolean).join(', ');
-      this.msg(`🎉 WAVE #${w.n} SURVIVED! (${names}) Waves survived: ${this.wavesSurvived}/${WAVES_TO_WIN}`, 'good');
-      this.broadcast('wave_result', { ok: true, n: w.n, survived: this.wavesSurvived });
-    } else {
-      this.msg(`😵 The wave swept everyone away. Build taller, stronger walls and try again! Next wave in ${DAYS_PER_WAVE} days.`, 'danger');
-      this.broadcast('wave_result', { ok: false, n: w.n, survived: this.wavesSurvived });
-    }
+    if (w.safe.size) this.wavesSurvived++;
     // things wash up on the beach
     for (let k = 0; k < 5; k++) this.spawnChest(true);
     for (let k = 0; k < 10; k++) {
       const a = this.rng() * Math.PI * 2, R = coastRadius(a, this.seed) * 0.95;
       this.dropPickup(this.rng() < 0.75 ? 'wood' : 'stone', 3 + Math.floor(this.rng() * 5), Math.cos(a) * R, Math.sin(a) * R, 1);
     }
-    if (this.wavesSurvived >= WAVES_TO_WIN) {
-      for (const p of this.players.values()) if (!p.tools.includes('speedboat')) { p.tools.push('speedboat'); p.selected = 'speedboat'; this.sync(p); }
-      this.msg('🚤 A SPEEDBOAT appeared in your inventory! Take it to the water and escape the island!', 'good');
-    }
+    this.finishDisaster('tsunami');
   }
 }
 
 function m_SEA() { return -0.6; }
+export function roleName(r) { return r === 'soldier' ? '🛡️ Soldier' : r === 'archer' ? '🏹 Archer' : '🪓 Worker'; }
 
 export function costText(cost) {
   return Object.entries(cost).map(([k, v]) => `${v}${ITEMS[k].kind === 'heavy' ? ' kg' : ''} ${ITEMS[k].name}`).join(', ');

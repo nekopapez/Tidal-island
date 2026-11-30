@@ -1,10 +1,10 @@
-# 🏝️ Tidal Island 🌊
+# ⏳ 12 Days Left 🏝️
 
 A multiplayer, Roblox-style 3D island survival game that runs in the browser. Designed by Grayson.
 
 Your plane crashed on a cursed island. Chop trees, mine caves, revive the stone passengers as workers and soldiers,
 fight zombies, gremlins, dragons, rock crabs and sea serpents, and build a shelter strong enough to survive a
-tidal wave every 7 days (like the Roblox "7 days" survival games: a big DAY banner every morning, a 7-day tracker, and nights that get harder as the week goes on). Survive 5 waves and a speedboat appears so you can escape.
+series of random disasters (tsunamis, earthquakes, tornadoes). Survive 12 days and the rescue speedboat arrives. One kind of monster comes each night (zombies, gremlins, dragons, evil clowns) and the Nightmare King boss rises on night 10. Survive 5 waves and a speedboat appears so you can escape.
 
 Extra helpers: 18 stone passengers plus 8 castaways living in jungle camps (bring them 4 berries + 1 coconut to recruit them).
 Storms with freezing rain and lightning roll in every couple of days and hurt anyone not under a roof.

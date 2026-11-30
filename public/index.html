@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Tidal Island 🏝️🌊</title>
+<title>12 Days Left 🏝️</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏝️</text></svg>">
 <link rel="stylesheet" href="/style.css">
 <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
@@ -13,8 +13,8 @@
 <!-- ===================== LOBBY ===================== -->
 <div id="lobby">
   <div class="lobby-card">
-    <h1>🏝️ TIDAL ISLAND <span>🌊</span></h1>
-    <p class="tag">Your plane crashed on a cursed island. Build a shelter, revive the passengers,<br>fight the monsters and survive <b>5 tidal waves</b> to escape!</p>
+    <h1>⏳ 12 DAYS LEFT <span>🏝️</span></h1>
+    <p class="tag">Your plane crashed on a cursed island. The rescue boat comes in <b>12 days</b>.<br>Survive tsunamis, earthquakes, tornadoes, monsters... and whatever wakes up on night 10. 👹</p>
     <div class="lobby-grid">
       <div class="avatar-col">
         <canvas id="preview" width="260" height="300"></canvas>
@@ -50,9 +50,11 @@
       <ul>
         <li>🪓 Chop trees for <b>wood</b> (small tree 5 kg, big tree 20 kg) and <b>leaves</b>. Palms drop <b>coconuts</b>.</li>
         <li>✋ You can only carry 20 kg in your hands. Drop materials at the <b>📦 Team Stash</b> or craft a <b>🛒 Wagon</b>.</li>
-        <li>🗿 Spend 20 kg wood, 8 leaves, 3 rocks and 1 coconut to <b>revive a stone passenger</b> as a Worker or a Soldier (up to 12).</li>
+        <li>🗿 Wake up stone passengers or hire castaways: Worker or Soldier = 5 kg wood + 2 kg stone, Archer = 2 coconuts + 1 kg stone + 5 kg wood.</li>
         <li>🧱 Build walls: wood (weak), stone (stronger), iron (strongest). The wave comes from the direction shown the day before!</li>
-        <li>🌊 Every 7 days a tidal wave hits. Survive 5 waves and a 🚤 speedboat unlocks. Drive it into the water to win!</li>
+        <li>⚠️ On random days a disaster hits: 🌊 tsunami, 🌋 earthquake or 🌪️ tornado. You get a warning the day before!</li>
+        <li>🌙 Each night one kind of monster comes: 🧟 👺 🐉 🤡. On night 10, the 👹 Nightmare King.</li>
+        <li>🏹 Hire workers, soldiers and archers. Build 🗼 turrets and 🔆 lasers. Survive 12 days and the 🚤 rescue boat arrives!</li>
       </ul>
     </details>
   </div>
@@ -125,7 +127,7 @@
     <div class="cbar top"></div><div class="cbar bot"></div>
     <div id="cineFade"></div>
     <div id="cineCap"></div>
-    <div id="cineTitle"><h1>🏝️ TIDAL ISLAND 🌊</h1><p>Wake the passengers · Build your shelter · Survive 5 waves</p></div>
+    <div id="cineTitle"><h1>⏳ 12 DAYS LEFT</h1><p>Wake the passengers · Build your shelter · Survive until the rescue boat comes</p></div>
     <button id="skipIntro">Skip ⏭</button>
   </div>
 

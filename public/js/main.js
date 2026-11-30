@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT, coastRadius, riverAt } from '../shared.js';
+import { ITEMS, BUILDABLES, MONSTERS, NODE_TYPES, SPEEDS, REVIVE_COST, RECRUIT_COST, DAYS_PER_WAVE, ROLE_COST, DISASTERS, GAME_DAYS, PLAYER_HP, FIELD_RADIUS, FIELD_HP, CELL, toCell, cellCenter, cellBase, cellKey, terrainHeight, isRiver, ISLAND_LIMIT, coastRadius, riverAt } from '../shared.js';
 import { World } from './world.js';
 import {
   makeCharacter, animateCharacter, makeHeld, makeMonster, animateMonster, makeChest, makeCampfire, makeTorch, makeCrate,
-  makeStashChest, makePlaneWreck, makeLeanTo, makeTent, textSprite, emojiSprite, mat, BLOCK_MATS, box,
+  makeStashChest, makePlaneWreck, makeLeanTo, makeTent, makeTurret, textSprite, emojiSprite, mat, BLOCK_MATS, box,
 } from './models.js';
 import * as UI from './ui.js';
 import { Intro, Sound } from './intro.js';
@@ -180,7 +180,7 @@ function onInit(d) {
 function showWelcomeHelp() {
   if (!store.get('seenHelp', false)) {
     store.set('seenHelp', true);
-    UI.overlay(`<h1>🏝️ You crashed!</h1><p>Your plane went down on a cursed island. The other passengers were turned to <b>stone</b>.<br>A <b>tidal wave</b> hits every 7 days. Survive <b>5 waves</b> to escape!</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
+    UI.overlay(`<h1>⏳ 12 DAYS LEFT</h1><p>Your plane went down on a cursed island and the other passengers were turned to <b>stone</b>.<br>The rescue boat comes in <b>12 days</b>. Can you survive until then?</p>${UI.helpHtml()}`, [{ label: "Let's survive! 🪓" }]);
   }
 }
 
@@ -231,20 +231,24 @@ function updateNpc(id, d) {
     n.model = makeCharacter(npcLook(id), { statue: d.state === 'stone', role: d.role });
     n.model.rotation.order = 'YXZ';
     if (d.state === 'castaway') n.model.add(nameTag(`🏝️ ${n.name || 'Castaway'}`, '#ffe066'));
-    else if (d.state !== 'stone') { setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : 'axe'); n.model.add(nameTag((n.name ? n.name + ' · ' : '') + (d.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'), d.role === 'soldier' ? '#a5d8ff' : '#b2f2bb')); }
+    else if (d.state !== 'stone') {
+      setHeld(n.model, d.role === 'soldier' ? 'stone_sword' : d.role === 'archer' ? 'bow' : 'axe');
+      n.model.add(nameTag((n.name ? n.name + ' · ' : '') + ROLE_LABEL[d.role || 'worker'], { soldier: '#a5d8ff', archer: '#ffd8a8', worker: '#b2f2bb' }[d.role || 'worker']));
+    }
     n.model.position.set(n.x, terrainHeight(n.x, n.z, G.seed), n.z);
     n.model.rotation.y = n.ry;
     scene.add(n.model);
   }
 }
 
+const ROLE_LABEL = { worker: '🪓 Worker', soldier: '🛡️ Soldier', archer: '🏹 Archer' };
 function addMonster(id, type, boss) {
   const model = makeMonster(type, boss);
   const bar = hpBar(type === 'dragon' || boss ? 3 : 1.6);
-  bar.position.y = type === 'dragon' ? 4.5 : type === 'serpent' ? (boss ? 8 : 5) : type === 'crab' ? 1.8 : 3.1;
+  bar.position.y = type === 'boss' ? 15 : type === 'dragon' ? 4.5 : type === 'serpent' ? 5 : type === 'crab' ? 1.8 : 3.1;
   bar.visible = false;
   model.add(bar);
-  if (boss) { const t = textSprite('👑 Sea Serpent King', { size: 30, color: '#ffd43b' }); t.position.y = bar.position.y + 0.8; model.add(t); }
+  if (type === 'boss') { bar.scale.setScalar(2); const t = textSprite('👹 THE NIGHTMARE KING', { size: 34, color: '#ff8787' }); t.position.y = bar.position.y + 1.4; t.scale.multiplyScalar(1.6); model.add(t); }
   scene.add(model);
   const m = { id, type, model, bar, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, tr: 0, ry: 0, new: true, boss };
   G.monsters.set(id, m);
@@ -254,6 +258,7 @@ function addMonster(id, type, boss) {
 const fieldGeo = new THREE.SphereGeometry(FIELD_RADIUS, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2);
 function addPlaced(p) {
   const old = G.placed.get(p.id);
+  if (old && old.model.userData.hpBar) { old.data = p; return; }
   if (old && p.type === 'campfire' && old.model.userData.dome) {
     // just a force-field update: keep the model, change the dome
     old.data = p;
@@ -261,10 +266,12 @@ function addPlaced(p) {
     return;
   }
   if (old) scene.remove(old.model);
-  const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent() : makeCrate();
+  const model = p.type === 'campfire' ? makeCampfire() : p.type === 'torch' ? makeTorch() : p.type === 'tent' ? makeTent()
+    : p.type === 'turret' || p.type === 'laser' ? makeTurret(p.type === 'laser') : makeCrate();
+  if (BUILDABLES[p.type]?.defense) { const bar = hpBar(2.2); bar.position.y = 3.9; bar.visible = false; model.add(bar); model.userData.hpBar = bar; model.userData.maxHp = BUILDABLES[p.type].hp; }
   model.position.set(p.x, p.y, p.z);
   if (p.type === 'tent') model.rotation.y = Math.atan2(G.base.x - p.x, G.base.z - p.z);
-  if (p.type !== 'crate' && p.type !== 'tent') {
+  if (p.type === 'campfire' || p.type === 'torch') {
     const light = new THREE.PointLight(p.type === 'campfire' ? '#ff9a3c' : '#ffc46b', 0, p.type === 'campfire' ? 18 : 12, 1.4);
     light.position.y = p.type === 'campfire' ? 1.2 : 2.2; model.add(light); model.userData.light = light;
   }
@@ -321,11 +328,35 @@ function bindNetwork() {
     if (d < 60) shake = Math.max(shake, 0.5 * (1 - d / 60));
     try { (G.sfx ||= new Sound()); setTimeout(() => G.sfx.thunder(), Math.min(1500, d * 8)); } catch { }
   });
+  socket.on('shot', (sh) => {
+    const from = new THREE.Vector3(sh.x, sh.y, sh.z), to = new THREE.Vector3(sh.tx, sh.ty, sh.tz);
+    if (sh.kind === 'laser') {
+      const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color: '#ff3b3b' }));
+      scene.add(beam); world.particles.burst(to.x, to.y, to.z, '#ff8787', 8, 3, 0.3);
+      setTimeout(() => scene.remove(beam), 160);
+    } else {
+      // turret bolt or arrow flies to the target
+      const m = new THREE.Mesh(sh.kind === 'arrow' ? new THREE.BoxGeometry(0.06, 0.06, 0.9) : new THREE.SphereGeometry(0.18, 6, 4),
+        new THREE.MeshBasicMaterial({ color: sh.kind === 'arrow' ? '#8b5a2b' : '#ffb020' }));
+      m.position.copy(from); m.lookAt(to); scene.add(m);
+      floaters.push({ shot: m, from, to, t: 0, dur: sh.kind === 'arrow' ? 0.3 : 0.18 });
+    }
+  });
   socket.on('banner', (b) => {
     if (G.cinematic) return;
     if (b.kind === 'storm') return UI.dayBanner('⛈️ STORM!', 'Lightning and freezing rain are coming. Everyone into the tents ⛺!', 'danger');
-    if (b.kind === 'day') UI.dayBanner(`DAY ${b.day}`, b.daysLeft <= 1 ? '🌊 THE TIDAL WAVE HITS TONIGHT AT DAWN! 🌊' : b.daysLeft === DAYS_PER_WAVE ? `A new week begins · Tidal wave #${b.wave} in ${b.daysLeft} days` : `${b.daysLeft} days until tidal wave #${b.wave}`, b.daysLeft <= 1 ? 'danger' : 'day');
-    else UI.dayBanner(`NIGHT ${b.day}`, b.dayOfWeek >= 5 ? '👹 The monsters are getting stronger...' : '🌙 Stay close to your shelter', 'night');
+    if (b.kind === 'rescue') return UI.dayBanner('🚤 RESCUE!', `You survived ${GAME_DAYS} days! Take the speedboat to the water!`, 'day');
+    if (b.kind === 'bossdead') return UI.dayBanner('🏆 VICTORY!', 'The Nightmare King has been defeated!', 'day');
+    if (b.kind === 'disaster') { const D = DISASTERS[b.type]; shake = Math.max(shake, 0.6); return UI.dayBanner(`${D.icon} ${D.name}!`, D.tip, 'danger'); }
+    if (b.kind === 'day') {
+      const sub = b.today ? `${DISASTERS[b.today].icon} ${DISASTERS[b.today].name} TODAY${b.today === 'tsunami' ? ' from the ' + b.dir : ''}!`
+        : b.tomorrow ? `⚠️ Tomorrow: ${DISASTERS[b.tomorrow].icon} ${DISASTERS[b.tomorrow].name}${b.tomorrow === 'tsunami' ? ' from the ' + b.dir : ''}!`
+        : b.day === GAME_DAYS - 2 ? '👹 Something terrible wakes up on night 10...' : 'Gather, build, and get ready.';
+      return UI.dayBanner(b.rescued ? `DAY ${b.day}` : b.daysLeft === 1 ? 'LAST DAY!' : `${b.daysLeft} DAYS LEFT`, sub, b.today || b.tomorrow ? 'danger' : 'day');
+    }
+    if (b.monster === 'boss') return UI.dayBanner('👹 NIGHT 10', 'THE NIGHTMARE KING IS COMING...', 'danger');
+    const M = MONSTERS[b.monster];
+    UI.dayBanner(`NIGHT ${b.day}`, M ? `${M.icon} Tonight: ${M.name.toUpperCase()}S!` : '🌙 Stay close to your shelter', 'night');
   });
   socket.on('node', (n) => world.setNodeAlive(n.id, n.alive, n.shake));
   socket.on('block', (b) => {
@@ -364,10 +395,10 @@ function bindNetwork() {
   socket.on('down', (d) => { UI.bigMsg('💫 You ' + d.why.replace(/^was /, 'were ') + '!', 4500, '#ffd8a8'); });
   socket.on('teleport', (p) => { L.x = p.x; L.y = p.y; L.z = p.z; L.vy = 0; UI.bigMsg('🏕️ You woke up at camp', 2000); });
   socket.on('bite', () => { UI.bigMsg('❗ BITE! CLICK! ❗', 1500, '#ffd43b'); const f = facing(); world.particles.burst(L.x + f.x * 4, 0.3, L.z + f.z * 4, '#a5d8ff', 20, 4, 0.8, 1.5); });
-  socket.on('wave_result', (r) => r.ok ? UI.bigMsg(`🎉 WAVE ${r.n} SURVIVED! 🎉`, 4000, '#8ce99a') : UI.bigMsg('😵 Swept away! Build stronger!', 4000, '#ffa8a8'));
+  socket.on('wave_result', (r) => r.ok ? UI.bigMsg(`🎉 You survived the ${DISASTERS[r.type]?.name || 'disaster'}! 🎉`, 4000, '#8ce99a') : UI.bigMsg('😵 Everyone got knocked out! Rebuild!', 4000, '#ffa8a8'));
   socket.on('victory', (v) => {
-    UI.overlay(`<h1>🏆 YOU ESCAPED! 🚤</h1><p>You survived <b>${v.waves} tidal waves</b> and escaped the island on day <b>${v.day}</b>!</p>
-      <p>🗿 Passengers saved: <b>${v.revived}</b> · 🧱 Walls built: <b>${v.blocks}</b> · 🛡️ Waves you sheltered from: <b>${v.survived}</b></p><p>VICTORY! Thanks for playing Tidal Island!</p>`,
+    UI.overlay(`<h1>🏆 YOU ESCAPED! 🚤</h1><p>You survived <b>${GAME_DAYS} days</b> and <b>${v.waves} disasters</b>, and escaped the island on day <b>${v.day}</b>!</p>
+      <p>🗿 Passengers saved: <b>${v.revived}</b> · 🧱 Walls built: <b>${v.blocks}</b> · 🛡️ Tsunamis you sheltered from: <b>${v.survived}</b></p><p>VICTORY! Thanks for playing Tidal Island!</p>`,
       [{ label: '🏝️ Keep exploring the island' }, { label: '🏠 Main menu', fn: () => { location.href = '/'; } }]);
   });
 }
@@ -414,6 +445,7 @@ function bindInput() {
     if (k === 'enter') { $('#chatBox').hidden = false; setTimeout(() => $('#chatIn').focus(), 10); e.preventDefault(); }
     else if (k === 'e') interact('primary');
     else if (k === 'r') interact('alt');
+    else if (k === 't') interact('archer');
     else if (k === 'c') UI.togglePanel('craft');
     else if (k === 'i' || k === 'tab') { UI.togglePanel('bag'); e.preventDefault(); }
     else if (k === 'h') UI.togglePanel('help');
@@ -423,8 +455,8 @@ function bindInput() {
     else if (k === 'f') useSelected();
     else if (k === '=' || k === '+') zoom(0.8);
     else if (k === '-' || k === '_') zoom(1.25);
-    else if (/^[1-9]$/.test(k)) {
-      const n = +k - 1;
+    else if (/^[0-9]$/.test(k)) {
+      const n = k === '0' ? 9 : +k - 1;
       if (G.buildMode) { const b = Object.keys(BUILDABLES)[n]; if (b) UI.pickBuild(b); }
       else { const items = UI.hotbarItems(G.me); if (items[n]) G.select(items[n]); }
     }
@@ -587,8 +619,9 @@ function interact(which) {
   if (t) {
     if (t.kind === 'chest') return G.send('interact', { kind: 'chest', id: t.obj.data.id });
     if (t.kind === 'npc') {
-      if (t.obj.state === 'castaway') return G.send('interact', { kind: 'recruit', id: t.obj.id, role: which === 'alt' ? 'soldier' : 'worker' });
-      if (t.obj.state === 'stone') return G.send('interact', { kind: 'revive', id: t.obj.id, role: which === 'alt' ? 'soldier' : 'worker' });
+      const role = which === 'archer' ? 'archer' : which === 'alt' ? 'soldier' : 'worker';
+      if (t.obj.state === 'castaway') return G.send('interact', { kind: 'recruit', id: t.obj.id, role });
+      if (t.obj.state === 'stone') return G.send('interact', { kind: 'revive', id: t.obj.id, role });
       return G.send('interact', { kind: 'role', id: t.obj.id });
     }
     if (t.kind === 'stash' || t.kind === 'crate') return UI.openPanel('stash');
@@ -623,15 +656,15 @@ function updatePrompt() {
     } else if (t.kind === 'monster') { tgt = `⚔️ ${MONSTERS[t.obj.type].name}${t.obj.boss ? ' KING' : ''}`; html = `${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to attack!`; }
     else if (t.kind === 'chest') html = `<kbd>E</kbd> Open ${t.obj.data.washed ? 'washed-up crate' : 'treasure chest'}`;
     else if (t.kind === 'npc') {
-      if (t.obj.state === 'castaway') {
-        const ok = UI.canAfford(RECRUIT_COST);
-        html = `🏝️ <b>${t.obj.name}</b>: "I've been alone here so long... bring me some food and I'll help you!"<br>Needs ${UI.costChips(RECRUIT_COST)}<br>
-          <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Join as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Join as 🛡️ Soldier</button>`;
-      } else if (t.obj.state === 'stone') {
-        const ok = UI.canAfford(REVIVE_COST);
-        html = `🗿 Stone passenger · Needs ${UI.costChips(REVIVE_COST)}<br>
-          <button class="btn" id="rvW" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>E</kbd>'} Revive as 🪓 Worker</button><button class="btn alt" id="rvS" ${ok ? '' : 'disabled'}>${isTouch ? '' : '<kbd>R</kbd>'} Revive as 🛡️ Soldier</button>`;
-      } else html = `${t.obj.role === 'soldier' ? '🛡️ Soldier' : '🪓 Worker'} · <kbd>E</kbd> switch to ${t.obj.role === 'soldier' ? 'Worker' : 'Soldier'}`;
+      if (t.obj.state === 'castaway' || t.obj.state === 'stone') {
+        const verb = t.obj.state === 'castaway' ? 'Hire' : 'Wake up';
+        const btn = (id, key, role, cls) => { const ok = UI.canAfford(ROLE_COST[role]); return `<button class="btn ${cls}" id="${id}" ${ok ? '' : 'disabled'}>${isTouch ? '' : `<kbd>${key}</kbd>`} ${ROLE_LABEL[role]}<br><small>${UI.costText(ROLE_COST[role])}</small></button>`; };
+        html = (t.obj.state === 'castaway' ? `🏝️ <b>${t.obj.name}</b>: "Please, let me help you survive!"` : '🗿 Stone passenger') + ` · ${verb} as:<br>`
+          + btn('rvW', 'E', 'worker', '') + btn('rvS', 'R', 'soldier', 'alt') + btn('rvA', 'T', 'archer', 'arch');
+      } else {
+        const next = { worker: 'soldier', soldier: 'archer', archer: 'worker' }[t.obj.role] || 'soldier';
+        html = `${ROLE_LABEL[t.obj.role] || ROLE_LABEL.worker} · <kbd>E</kbd> switch to ${ROLE_LABEL[next]}`;
+      }
     } else if (t.kind === 'stash' || t.kind === 'crate') html = '<kbd>E</kbd> Open the 📦 Team Stash';
     else if (t.kind === 'campfire') {
       const fld = t.obj.data.field ?? FIELD_HP;
@@ -650,12 +683,13 @@ function updatePrompt() {
     if (b) { const max = BUILDABLES[b.type].hp; html = b.hp < max ? `🔨 ${isTouch ? 'Tap 👊' : '<kbd>Click</kbd>'} to repair ${BUILDABLES[b.type].name} (${Math.round(b.hp)}/${max})` : `🔨 ${BUILDABLES[b.type].name} is at full health`; }
     else html = `🔨 Aim at a wall to repair it`;
   }
-  if (isTouch) html = html.replace(/<kbd>(E|R|Click)<\/kbd>/g, (m, k) => k === 'E' ? '<kbd>E</kbd>' : '');
+  if (isTouch) html = html.replace(/<kbd>(E|R|T|Click)<\/kbd>/g, (m, k) => k === 'E' ? '<kbd>E</kbd>' : '');
   if (pr.dataset.h !== html) {
     pr.dataset.h = html; pr.innerHTML = html; pr.style.display = html ? 'block' : 'none';
     const w = $('#rvW'), s = $('#rvS');
     if (w) w.onclick = (e) => { e.stopPropagation(); interact('primary'); };
     if (s) s.onclick = (e) => { e.stopPropagation(); interact('alt'); };
+    const ar = $('#rvA'); if (ar) ar.onclick = (e) => { e.stopPropagation(); interact('archer'); };
   }
   tg.style.display = tgt ? 'block' : 'none'; tg.textContent = tgt;
 }
@@ -853,6 +887,13 @@ function frame() {
   }
   for (const p of G.placed.values()) {
     const u = p.model.userData;
+    if (u.hpBar) {
+      const f = p.data.hp / u.maxHp; u.hpBar.visible = f < 1; if (u.hpBar.visible) { u.hpBar.set(f); u.hpBar.quaternion.copy(camera.quaternion); }
+      let near = null, nd = 18 * 18;
+      for (const m of G.monsters.values()) { const d2 = (m.x - p.data.x) ** 2 + (m.z - p.data.z) ** 2; if (d2 < nd) { nd = d2; near = m; } }
+      if (near && u.head) u.head.rotation.y += (Math.atan2(near.x - p.data.x, near.z - p.data.z) - u.head.rotation.y) * Math.min(1, dt * 8);
+      continue;
+    }
     if (!u.dome) continue;
     const f = (p.data.field ?? FIELD_HP) / FIELD_HP, up = f > 0;
     u.hitT = Math.max(0, (u.hitT || 0) - dt);
@@ -867,7 +908,8 @@ function frame() {
   lights.forEach(([d, l], idx) => { l.intensity = idx < 8 && d < 70 ? (world.isNight ? 2.2 : 0.6) : 0; });
   // floating numbers
   for (let i = floaters.length - 1; i >= 0; i--) {
-    const f = floaters[i]; f.t += dt; f.s.position.y += dt * 1.5; f.s.material.opacity = 1 - f.t;
+    const f = floaters[i];
+    if (f.shot) { f.t += dt; f.shot.position.lerpVectors(f.from, f.to, Math.min(1, f.t / f.dur)); if (f.t >= f.dur) { scene.remove(f.shot); floaters.splice(i, 1); } continue; } f.t += dt; f.s.position.y += dt * 1.5; f.s.material.opacity = 1 - f.t;
     if (f.t > 1) { scene.remove(f.s); floaters.splice(i, 1); }
   }
   // world
@@ -878,6 +920,17 @@ function frame() {
     world.camPos = camera.position;
     if (G.me?.tools.includes('lantern') && world.isNight) { world.playerLight.intensity = 4; world.playerLight.distance = 30; } else world.playerLight.distance = 14;
     world.updateWave(c.wave, dt, elapsed);
+    world.updateTornado(c.tornado, dt, elapsed);
+    if (c.quake) { shake = Math.max(shake, 0.35); if (Math.random() < dt * 6) world.particles.burst(L.x + (Math.random() - 0.5) * 30, L.y + 0.2, L.z + (Math.random() - 0.5) * 30, '#a08c6a', 8, 3, 0.8); }
+    if (c.tornado && !G.cinematic && !G.meDown) {
+      // the twister pulls you around if you get close
+      const dx = L.x - c.tornado.x, dz = L.z - c.tornado.z, d = Math.hypot(dx, dz);
+      if (d < 18) {
+        const k = (1 - d / 18) * 9 * dt;
+        L.x += (-dz / d) * k - dx / d * k * 0.35; L.z += (dx / d) * k - dz / d * k * 0.35;
+        shake = Math.max(shake, 0.3 * (1 - d / 18));
+      }
+    }
     world.setStorm(c.storm ? (c.storm.phase === 'raging' ? 1 : 0.35) : 0, new THREE.Vector3(L.x, L.y, L.z), dt);
     if (c.wave && world.waveS != null) {
       const p = L.x * c.wave.vx + L.z * c.wave.vz;
@@ -891,7 +944,8 @@ function frame() {
     const r = Math.hypot(L.x, L.z), cr = coastRadius(Math.atan2(L.z, L.x), G.seed);
     const rv = riverAt(L.x, L.z, G.seed);
     G.ambience.update(dt, { coast: Math.max(0, Math.min(1, 1 - (cr - r) / 45)), river: rv.wl > 0 ? Math.max(0, Math.min(1, 1 - (rv.d - rv.w) / 14)) : 0,
-      night: world.isNight, storm: c.storm ? (c.storm.phase === 'raging' ? 1 : 0.4) : 0 });
+      night: world.isNight, storm: c.storm ? (c.storm.phase === 'raging' ? 1 : 0.4) : 0,
+      quake: c.quake ? 1 : 0, tornado: c.tornado ? Math.max(0, 1 - Math.hypot(L.x - c.tornado.x, L.z - c.tornado.z) / 90) : 0 });
   }
   // splashes when you walk through water
   if (!G.cinematic && L.moving && (isRiver(L.x, L.z, G.seed) || terrainHeight(L.x, L.z, G.seed) < -0.25)) {

@@ -17,8 +17,8 @@ const CAPTIONS = [
   [27.5, 'The island\'s curse turned every passenger to stone.'],
   [32, 'Everyone...'],
   [34.5, '...except YOU.'],
-  [38.5, 'Collect 🪵 wood, 🍃 leaves, 🪨 rocks and 🥥 coconuts to wake them up.'],
-  [43, 'A 🌊 tidal wave hits every 7 days. Survive 5 waves to escape!'],
+  [38.5, 'Collect 🪵 wood and 🧱 stone to wake them up, and find the castaways hiding in the jungle.'],
+  [43, '⏳ The rescue boat comes in 12 days. Survive tsunamis, earthquakes, tornadoes... and the monsters.'],
 ];
 export const INTRO_LENGTH = 49;
 

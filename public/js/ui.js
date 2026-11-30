@@ -1,5 +1,5 @@
 // HUD, menus, panels and the minimap.
-import { ITEMS, RECIPES, RECIPE_TABS, BUILDABLES, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
+import { ITEMS, RECIPES, RECIPE_TABS, BUILDABLES, DISASTERS, GAME_DAYS, BOSS_DAY, ROLE_COST, REVIVE_COST, DAYS_PER_WAVE, NIGHT_START, STASH_RANGE, coastRadius, terrainHeight, isRiver } from '../shared.js';
 
 const $ = (s) => document.querySelector(s);
 let G = null;
@@ -69,7 +69,9 @@ export function dayBanner(title, sub, kind = 'day') {
 export function renderStats(me) {
   if (!me) return;
   const set = (cls, v) => { const el = $(`#stats .${cls}`); el.querySelector('i').style.width = Math.max(0, v) + '%'; el.querySelector('b').textContent = Math.round(v); };
-  set('hp', me.hp); set('food', me.food); set('water', me.water);
+  const hpEl = $('#stats .hp'); const mh = me.maxHp || 20;
+  hpEl.querySelector('i').style.width = Math.max(0, me.hp / mh * 100) + '%'; hpEl.querySelector('b').textContent = Math.ceil(me.hp);
+  set('food', me.food); set('water', me.water);
   $('#dkHp').textContent = hud && !hud.stats ? Math.round(me.hp) : '';
   const c = $('#carryTxt'), p = $('#pouchTxt');
   c.textContent = `${me.carryMax >= 500 ? '🛻' : me.carryMax > 100 ? '🛒' : '✋'} ${me.carry}/${me.carryMax} kg`;
@@ -91,25 +93,34 @@ export function tickProgress() {
 export function renderClock(c) {
   if (!c) return;
   const night = c.frac >= NIGHT_START;
-  $('#dayTxt').textContent = `${night ? '🌙' : '☀️'} Day ${c.day}`;
+  $('#dayTxt').textContent = c.rescued ? `${night ? '🌙' : '☀️'} Day ${c.day} · 🚤 Rescue is here!` : `${night ? '🌙' : '☀️'} Day ${c.day} · ${c.daysLeft === 1 ? 'LAST DAY!' : c.daysLeft + ' DAYS LEFT'}`;
   const w = $('#waveTxt');
-  const daysLeft = Math.ceil((c.nextWave - c.time) / c.daySeconds);
-  if (c.wave) { w.textContent = '🌊🌊 TIDAL WAVE INCOMING! 🌊🌊'; w.className = 'danger'; }
+  const next = c.sched.find(d => !d.done);
+  if (c.active) { const D = DISASTERS[c.active]; w.textContent = `${D.icon} ${D.name}! ${c.quake ? c.quake.left + 's' : ''}`; w.className = 'danger'; }
   else if (c.storm) { w.textContent = c.storm.phase === 'warning' ? `⛈️ Storm in ${c.storm.left}s! Get to a tent ⛺!` : `🌧️⚡ STORM! ${c.storm.left}s left · stay in a tent ⛺`; w.className = 'danger'; }
-  else if (c.dir) {
-    const secs = Math.max(0, Math.round(c.nextWave - c.time));
-    w.textContent = `🌊 Wave #${c.waveNum} from the ${c.dir.name} in ${secs > 90 ? Math.ceil(secs / 60) + ' min' : secs + 's'}! Build walls on that side!`;
+  else if (next && next.type) {
+    const D = DISASTERS[next.type];
+    if (next.day === c.day) { const secs = Math.max(0, Math.round((next.day - 1 + 0.3) * c.daySeconds - c.time)); w.textContent = `${D.icon} ${D.name} in ${secs}s${next.type === 'tsunami' && c.dir ? ' from the ' + c.dir.name : ''}! Get ready!`; }
+    else w.textContent = `⚠️ Tomorrow: ${D.icon} ${D.name}${next.type === 'tsunami' && c.dir ? ' from the ' + c.dir.name : ''}`;
     w.className = 'warn';
-  } else { w.textContent = `🌊 Tidal wave #${c.waveNum} in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`; w.className = ''; }
+  } else if (night && c.night) { w.textContent = c.night === 'boss' ? '👹 THE NIGHTMARE KING is out there...' : `🌙 Tonight: ${MONSTER_ICONS[c.night] || ''} ${c.night}s`; w.className = c.night === 'boss' ? 'danger' : ''; }
+  else if (next) { w.textContent = `❓ Next disaster in ${next.day - c.day} day${next.day - c.day === 1 ? '' : 's'}`; w.className = ''; }
+  else { w.textContent = c.rescued ? '🚤 Take the speedboat to the water!' : ''; w.className = ''; }
   $('.daybar i').style.width = (c.frac * 100) + '%';
-  // 7-day tracker: one box per day of this wave's week
-  const dow = ((c.day - 1) % DAYS_PER_WAVE) + 1;
+  // 12-day tracker: ❓ = a disaster is coming that day (you find out which the day before)
   const wk = $('#week');
-  const html = Array.from({ length: DAYS_PER_WAVE }, (_, k) => `<i class="${k + 1 < dow ? 'done' : k + 1 === dow ? 'now' : ''}${k + 1 === DAYS_PER_WAVE ? ' wave' : ''}">${k + 1 === DAYS_PER_WAVE ? '🌊' : k + 1}</i>`).join('');
+  const total = Math.max(GAME_DAYS, c.day);
+  const html = Array.from({ length: Math.min(total, GAME_DAYS) }, (_, k) => {
+    const day = k + 1, dis = c.sched.find(d => d.day === day);
+    const icon = dis ? (dis.type ? DISASTERS[dis.type].icon : '❓') : day === BOSS_DAY ? '👹' : day;
+    return `<i class="${day < c.day ? 'done' : day === c.day ? 'now' : ''}${dis ? ' wave' : ''}" title="Day ${day}">${icon}</i>`;
+  }).join('') + `<i class="${c.rescued ? 'done' : ''}" title="Rescue">🚤</i>`;
   if (wk.dataset.h !== html) { wk.dataset.h = html; wk.innerHTML = html; }
-  $('#wavesDone').textContent = `🌊 Waves survived: ${c.survived}/${c.win}`;
+  $('#wavesDone').textContent = `⚠️ Disasters survived: ${c.survived}`;
   $('#vignette').classList.toggle('night', night && !$('#vignette').classList.contains('hit'));
 }
+const MONSTER_ICONS = { zombie: '🧟', gremlin: '👺', dragon: '🐉', clown: '🤡' };
+export function costText(cost) { return Object.entries(cost).map(([k, v]) => `${v}${ITEMS[k].kind === 'heavy' ? 'kg' : ''} ${ITEMS[k].icon}`).join(' '); }
 
 // ---------- hotbar ----------
 export function hotbarItems(me) {
@@ -250,21 +261,17 @@ export function refreshPanel() {
   }
 }
 export function helpHtml() {
+  const rc = (r) => costText(ROLE_COST[r]);
   return `<ul>
-  <li><b>Goal:</b> survive <b>5 tidal waves</b> (one every ${DAYS_PER_WAVE} days). Then a 🚤 speedboat appears: take it to the water to win!</li>
-  <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Zoom with wheel, +/− or the ＋/－ buttons · Left click use/hit · E interact · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
-  <li>🪓 <b>Chop trees</b> with your axe: small tree = 5 kg wood, big tree = 20 kg. Palms give 🥥 coconuts. Berry bushes give 🫐 berries. <b>Leafy bushes</b> give 🍃 leaves (just walk up and click, no tool needed).</li>
-  <li>✋ You can carry <b>100 kg</b> of wood, stone and iron, and 40 small things (leaves, rocks, food). Drop extras at the <b>📦 Team Stash</b> (press E). Craft a 🛒 Wagon (250 kg), 🛻 Big Cart (500 kg), 👝 Pouch or 🎒 Backpack to carry more.</li>
-  <li>🔥 Every <b>campfire</b> makes a glowing <b>force field</b> (100 health). Monsters can't get in! Each monster hit takes away 1. It comes back every sunrise, or feed the fire 2 kg of wood (press E) to power it up. Build lots of campfires!</li>
-  <li>🔨 The crafting menu has tabs: better axes and pickaxes, spears and swords, <b>armor</b>, running shoes, a lantern, and food like fruit salad and fish stew. Craft a <b>Repair Hammer</b> to fix damaged walls.</li>
-  <li>⛏️ Craft a <b>pickaxe</b> to mine big stones, and ⚫ coal + 🔩 iron inside the dark <b>caves</b>. Bring torches!</li>
-  <li>🏝️ <b>Castaways</b> (yellow dots on the map) live alone in the jungle. Bring them 4 🫐 berries and 1 🥥 coconut and they'll join you as workers or soldiers!</li>
-  <li>⛈️ <b>Storms</b> roll in every couple of days. Freezing rain and lightning hurt anyone outside. Build a ⛺ <b>Tent</b> (10 leaves, 6 wood): when a storm comes, your workers and soldiers <b>walk to your tents on their own</b> (6 fit in each tent). No tent means they get hurt! You can also build a 🛖 <b>Roof</b> on top of your walls; roofs can stick out sideways from a wall.</li>
-  <li>🗿 The other passengers were turned to stone. Revive them (20 kg wood, 8 leaves, 3 rocks, 1 coconut) as 🪓 <b>Workers</b> (gather for you) or 🛡️ <b>Soldiers</b> (guard your shelter).</li>
-  <li>🍗 Keep food and 💧 water up. Fish with a 🎣 rod, hunt 🦀 crabs, cook at a 🔥 campfire. Fill a bottle in the ocean and <b>boil it for 10 seconds</b> at a campfire for fresh water, or find a <b>stream</b>: you can drink from it, fill bottles with fresh water, and fish there.</li>
-  <li>🌙 At night zombies, gremlins and dragons come out. Gremlins love smashing walls! Sea serpents lurk near the shore.</li>
-  <li>🧱 <b>Build</b> walls: wood (100 hp), stone (250 hp), iron (500 hp). The wave gets stronger and TALLER each time. The day before, you'll see which side it's coming from: build thick, tall walls on that side and stand behind them!</li>
-  <li>💥 Broken walls turn into scraps you can pick up and reuse. Nothing resets: keep building!</li>
+  <li><b>Goal:</b> you have <b>${GAME_DAYS} days</b> until the rescue boat comes. Survive them, then take the 🚤 speedboat to the water to win!</li>
+  <li><b>Disasters</b> hit on random days (❓ on the day tracker). The day before, you find out which one: 🌊 <b>Tsunami</b> (build tall walls on the side it comes from), 🌋 <b>Earthquake</b> (walls crack, stone and iron hold best), or 🌪️ <b>Tornado</b> (it tears across the island; hide under a roof or in a tent).</li>
+  <li><b>Monsters:</b> each night ONE kind comes: 🧟 zombies, 👺 gremlins, 🐉 dragons or 🤡 evil clowns. Every monster has 10 health and does 5 damage. You have 20 health.</li>
+  <li>👹 On <b>night ${BOSS_DAY}</b> the huge <b>Nightmare King</b> comes. He stays until you beat him!</li>
+  <li><b>Helpers:</b> wake up the 🗿 stone passengers or hire 🏝️ castaways (yellow dots on the map): 🪓 Worker or 🛡️ Soldier costs ${rc('worker')}, 🏹 Archer costs ${rc('archer')}. Helpers have 20 health.</li>
+  <li><b>Defenses:</b> build 🗼 <b>Turrets</b> (5 damage) and 🔆 <b>Lasers</b> (10 damage) from the Build menu. Each has 100 health. 🔥 Campfires make force fields monsters can't get through.</li>
+  <li><b>Controls:</b> WASD move · Space jump · Shift sprint · Right-drag camera · Zoom with wheel, +/− or the ＋/－ buttons · Left click use/hit · E interact · R / T hire as soldier / archer · 1-9 hotbar · C craft · B build · I bag · Enter chat</li>
+  <li>🪓 Chop trees for wood, pick 🍃 leafy bushes, ⛏️ mine stone, coal and iron (craft a pickaxe first). Carry 100 kg; drop extras at the 📦 Team Stash.</li>
+  <li>🍗 Keep food and 💧 water up: berries, coconuts, fish, crabs, streams. ⛈️ Storms hurt anyone outside, so build ⛺ tents.</li>
   </ul>`;
 }
 
@@ -306,6 +313,7 @@ export function drawMinimap() {
   ctx.fillStyle = '#a0703c';
   for (const b of G.world.blocks.values()) if (b.type !== 'bedrock' && b.l === 0) { const [a, c] = toMap(b.i * 2 + 1, b.j * 2 + 1, W); ctx.fillRect(a - 1, c - 1, 2, 2); }
   dot(G.base.x, G.base.z, '#f59f00', 4);
+  if (G.clock?.tornado) { const [tx, tz] = toMap(G.clock.tornado.x, G.clock.tornado.z, W); ctx.font = '16px sans-serif'; ctx.fillText('🌪️', tx - 8, tz + 6); }
   const [cx, cz] = toMap(G.crash.x, G.crash.z, W); ctx.font = '12px sans-serif'; ctx.fillText('✈️', cx - 7, cz + 5);
   for (const m of G.monsters.values()) dot(m.x, m.z, m.type === 'crab' ? '#e8590c' : '#e03131', m.boss ? 5 : 2.5);
   for (const n of G.npcs.values()) if (n.state === 'awake') dot(n.x, n.z, n.role === 'soldier' ? '#4263eb' : '#2f9e44', 2.5);

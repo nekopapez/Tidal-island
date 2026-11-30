@@ -186,6 +186,11 @@ export function makeHeld(item) {
   if (item === 'stone_axe' || item === 'iron_axe') { g.add(part(0.12, 1.2, 0.12, wood, 0, 0.3, 0)); g.add(part(0.12, 0.45, 0.55, item === 'iron_axe' ? '#dfe6ee' : '#8d8d88', 0, 0.8, 0.2)); }
   else if (item === 'iron_pickaxe') { g.add(part(0.12, 1.2, 0.12, wood, 0, 0.3, 0)); g.add(part(0.12, 0.18, 1.1, '#dfe6ee', 0, 0.88, 0)); }
   else if (item === 'spear') { g.add(part(0.09, 2.2, 0.09, wood, 0, 0.6, 0)); const tip = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.4, 4), mat('#8d8d88')); tip.position.y = 1.85; g.add(tip); }
+  else if (item === 'bow') {
+    const curve = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 5, 12, Math.PI), mat('#7a4a20'));
+    curve.rotation.z = Math.PI / 2; curve.position.y = 0.4; g.add(curve);
+    g.add(part(0.02, 1.1, 0.02, '#eee', 0, 0.4, 0));
+  }
   else if (item === 'hammer') { g.add(part(0.12, 0.9, 0.12, wood, 0, 0.25, 0)); g.add(part(0.25, 0.25, 0.6, '#6c6a66', 0, 0.7, 0)); }
   else if (item === 'axe') { g.add(part(0.12, 1.1, 0.12, wood, 0, 0.3, 0)); g.add(part(0.08, 0.4, 0.45, '#b8bcc2', 0, 0.75, 0.18)); }
   else if (item === 'pickaxe') { g.add(part(0.12, 1.1, 0.12, wood, 0, 0.3, 0)); g.add(part(0.1, 0.16, 1.0, '#8d939b', 0, 0.82, 0)); }
@@ -276,6 +281,48 @@ export function makeMonster(type, boss = false) {
     } else s.scale.setScalar(1.3);
     anim = { segs, serpent: true };
   }
+  if (type === 'clown') {
+    // creepy (but not gory) evil clown: white face, big red grin, wild rainbow hair, baggy suit
+    const c = makeCharacter({ skin: '#f4f1ea', hair: '#e03131', shirt: '#7b2cbf', pants: '#ffd43b', hairStyle: 'bald', face: 'grin' });
+    const P = c.userData.parts, h = P.head;
+    h.add(part(0.2, 0.2, 0.2, '#e03131', 0, -0.02, 0.42));                       // red nose
+    h.add(part(0.5, 0.12, 0.03, '#c92a2a', 0, -0.22, 0.37));                     // wide red grin
+    h.add(part(0.06, 0.08, 0.03, '#c92a2a', -0.26, -0.15, 0.37), part(0.06, 0.08, 0.03, '#c92a2a', 0.26, -0.15, 0.37));
+    h.add(part(0.13, 0.16, 0.02, '#111', -0.15, 0.1, 0.38), part(0.13, 0.16, 0.02, '#111', 0.15, 0.1, 0.38));
+    h.add(part(0.06, 0.06, 0.02, '#ff2d2d', -0.15, 0.1, 0.395), part(0.06, 0.06, 0.02, '#ff2d2d', 0.15, 0.1, 0.395)); // glowing pupils
+    h.add(part(0.04, 0.22, 0.02, '#4dabf7', -0.15, 0.3, 0.375), part(0.04, 0.22, 0.02, '#4dabf7', 0.15, 0.3, 0.375)); // diamond paint
+    for (const [x, col] of [[-0.42, '#f03e3e'], [-0.32, '#fd7e14'], [0.32, '#40c057'], [0.42, '#4dabf7']]) h.add(part(0.3, 0.35, 0.45, col, x, 0.2, -0.05));
+    h.add(part(0.12, 0.5, 0.12, '#222', 0, 0.55, 0), part(0.3, 0.06, 0.3, '#222', 0, 0.36, 0)); // tiny top hat
+    P.torso.add(part(0.2, 0.2, 0.05, '#ff6b6b', 0, 0.25, 0.27), part(0.2, 0.2, 0.05, '#ffd43b', 0, -0.05, 0.27), part(0.2, 0.2, 0.05, '#69db7c', 0, -0.35, 0.27)); // pom-poms
+    P.torso.add(part(1.2, 0.2, 0.7, '#f8f9fa', 0, 0.52, 0));                    // ruffled collar
+    P.legL.add(part(0.6, 0.25, 1.1, '#e03131', 0, -0.95, 0.25)); P.legR.add(part(0.6, 0.25, 1.1, '#e03131', 0, -0.95, 0.25)); // huge shoes
+    g.add(c); anim = { char: c, arms: 'zombie' };
+  } else if (type === 'boss') {
+    // THE NIGHTMARE KING: a huge shadowy giant with a cracked crown, glowing eyes and long arms
+    const b = new THREE.Group(); g.add(b); b.scale.setScalar(3.2);
+    const dark = '#1d1a24', dark2 = '#2b2535', glow = new THREE.MeshBasicMaterial({ color: '#ff2a2a' });
+    const body = new THREE.Group(); b.add(body);
+    body.add(part(1.4, 1.6, 0.8, dark, 0, 2.3, 0));
+    body.add(part(1.7, 0.5, 1.0, dark2, 0, 3.0, 0));                              // hunched shoulders
+    for (let k = 0; k < 5; k++) body.add(part(0.12, 0.5 + (k % 2) * 0.3, 0.12, '#3d3450', -0.6 + k * 0.3, 3.4 + (k % 2) * 0.12, -0.35).rotateX(-0.4)); // spines
+    const head = new THREE.Group(); head.position.set(0, 3.55, 0.25); body.add(head);
+    head.add(part(0.9, 0.85, 0.85, dark, 0, 0, 0));
+    head.add(new THREE.Mesh(box(0.2, 0.12, 0.05), glow).translateX(-0.2).translateY(0.08).translateZ(0.44));
+    head.add(new THREE.Mesh(box(0.2, 0.12, 0.05), glow).translateX(0.2).translateY(0.08).translateZ(0.44));
+    head.add(part(0.6, 0.12, 0.04, '#0d0b10', 0, -0.22, 0.43));                   // dark mouth
+    const crown = new THREE.Group(); crown.position.y = 0.5; head.add(crown);
+    crown.add(part(1.0, 0.16, 0.95, '#6c5b2e'));
+    for (const [x, h2] of [[-0.38, 0.4], [-0.12, 0.25], [0.12, 0.45], [0.38, 0.3]]) crown.add(part(0.13, h2, 0.13, '#8a7536', x, h2 / 2, 0.4));
+    const arm = (x) => { const a = new THREE.Group(); a.position.set(x, 2.9, 0); a.add(part(0.35, 2.4, 0.35, dark2, 0, -1.2, 0)); for (let f = 0; f < 3; f++) a.add(part(0.08, 0.5, 0.08, '#cfc8d6', -0.1 + f * 0.1, -2.6, 0.08)); body.add(a); return a; };
+    const armL = arm(-0.95), armR = arm(0.95);
+    const legL = new THREE.Group(), legR = new THREE.Group(); legL.position.set(-0.4, 1.5, 0); legR.position.set(0.4, 1.5, 0);
+    legL.add(part(0.45, 1.5, 0.45, dark, 0, -0.75, 0)); legR.add(part(0.45, 1.5, 0.45, dark, 0, -0.75, 0));
+    b.add(legL, legR);
+    // ragged cape
+    const cape = part(1.6, 2.6, 0.08, '#120f16', 0, 2.1, -0.5); body.add(cape);
+    const aura = new THREE.PointLight('#ff3b3b', 6, 14, 1.5); aura.position.set(0, 3.5, 1); b.add(aura);
+    anim = { boss: true, armL, armR, legL, legR, body, head };
+  }
   g.userData.anim = anim;
   g.userData.type = type;
   return g;
@@ -284,6 +331,12 @@ export function makeMonster(type, boss = false) {
 export function animateMonster(g, dt, t, moving, attacking) {
   const a = g.userData.anim;
   if (a.char) animateCharacter(a.char, dt, { moving, arms: 'zombie', speed: 0.7 });
+  if (a.boss) {
+    const w = moving ? Math.sin(t * 3) * 0.45 : Math.sin(t * 0.8) * 0.05;
+    a.legL.rotation.x = w; a.legR.rotation.x = -w;
+    a.armL.rotation.x = attacking ? -2.2 : -0.2 - w * 0.6; a.armR.rotation.x = attacking ? -2.2 : -0.2 + w * 0.6;
+    a.body.rotation.x = 0.15 + (attacking ? 0.25 : 0); a.head.rotation.y = Math.sin(t * 0.6) * 0.4;
+  }
   if (a.hop) {
     const s = moving ? Math.abs(Math.sin(t * 14)) * 0.25 : 0;
     a.body.position.y = s;
@@ -356,6 +409,24 @@ export function makeStashChest() {
   const m = new THREE.Mesh(box(2.6, 1.5, 1.6), CRATE_MAT); m.position.y = 0.75; m.castShadow = true; g.add(m);
   g.add(part(2.7, 0.15, 1.7, '#e0b030', 0, 1.5, 0));
   const label = textSprite('📦 Team Stash', { size: 26 }); label.position.y = 2.6; g.add(label);
+  return g;
+}
+
+// defenses: turrets fire bolts, lasers fire red beams
+export function makeTurret(laser = false) {
+  const g = new THREE.Group();
+  g.add(part(1.4, 0.4, 1.4, '#5c5f66', 0, 0.2, 0));
+  g.add(part(0.6, 1.6, 0.6, laser ? '#3b3f52' : '#6b5b45', 0, 1.2, 0));
+  const head = new THREE.Group(); head.position.y = 2.3; g.add(head);
+  head.add(part(1.0, 0.7, 1.0, laser ? '#20232e' : '#7d6b50'));
+  if (laser) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.9, 8), mat('#2b2b2b')); lens.rotation.x = Math.PI / 2; lens.position.z = 0.7; head.add(lens);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff3b3b' })); tip.position.z = 1.15; head.add(tip);
+  } else {
+    for (const x of [-0.2, 0.2]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6), mat('#333')); b.rotation.x = Math.PI / 2; b.position.set(x, 0, 0.75); head.add(b); }
+  }
+  const label = textSprite(laser ? '🔆 Laser' : '🗼 Turret', { size: 22 }); label.position.y = 3.4; g.add(label);
+  g.userData.head = head;
   return g;
 }
 

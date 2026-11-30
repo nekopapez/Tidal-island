@@ -99,5 +99,5 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`🏝️  Tidal Island running on http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`⏳ 12 Days Left running on http://localhost:${PORT}`));
 export { app, server, io };
